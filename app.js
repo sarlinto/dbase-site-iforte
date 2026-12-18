@@ -5,9 +5,10 @@
   const STORAGE_PHOTOS_KEY = "iforte_site_photos_v1";
   const STORAGE_DRIVE_KEY = "iforte_drive_config_v1";
   const STORAGE_SITES_CACHE_KEY = "iforte_siteapk_cache_v1";
+  const STORAGE_PATROL_OVERRIDES_KEY = "iforte_patrol_overrides_v1";
 
   const SHEET_SITES_URL =
-    "https://script.google.com/macros/s/AKfycbyLBCNkVMsI8N-U_DEhLNJCrCKeUUWnv4VBQxwzo-6U1Q_rcf8sDA1j8aYr4C_KMA89kg/exec?action=sites";
+    "https://script.google.com/macros/s/AKfycbyrDeSRz_k4YzUS2-zG2NCTe2EYqwFaxV27JHHHia15g_c2rwU4tyoRdSFyIORmnuvObA/exec?action=sites";
 
   const state = {
     activeTab: "beranda",
@@ -17,6 +18,8 @@
     selectedArea: "Semua",
     selectedTenant: "Semua",
     selectedRadiusKm: "all",
+    radiusPanelOpen: false,
+    editingPatrolInline: false,
     mapMode: "standard",
     userPos: { ...DEFAULT_COORDS },
     gpsActive: false,
@@ -26,6 +29,7 @@
     lastSync: null,
     syncSource: "fallback",
     savedPhotos: loadSavedPhotos(),
+    patrolOverrides: loadPatrolOverrides(),
     driveConfig: loadDriveConfig(),
     googleAccessToken: null
   };
@@ -36,6 +40,8 @@
   let clusterGroup;
   let userMarker;
   let radiusCircle;
+  let routeLayer = null;
+  let routeRequestSeq = 0;
   const markersBySiteUid = new Map();
 
   const el = {
@@ -55,8 +61,10 @@
     tenantFilterList: document.getElementById("tenantFilterList"),
     areaFilterList: document.getElementById("areaFilterList"),
 
+    resultCounterBadge: document.getElementById("resultCounterBadge"),
     resultCountText: document.getElementById("resultCountText"),
     radiusFilterGroup: document.getElementById("radiusFilterGroup"),
+    radiusResultsPanel: document.getElementById("radiusResultsPanel"),
     btnLayerMenu: document.getElementById("btnLayerMenu"),
     layerPopover: document.getElementById("layerPopover"),
     btnLocateMe: document.getElementById("btnLocateMe"),
@@ -218,12 +226,84 @@
       totalHeight: cleanText(row.total_height ?? row.totalHeight, "-"),
       statusPerkuatan: cleanText(row.status_perkuatan ?? row.statusPerkuatan, "-"),
       siteType: cleanText(row.site_type ?? row.siteType, "-"),
-      jamAkses: cleanText(row.jamAkses, "08:00 - 17:00 WIB"),
-      jenisKunci: cleanText(row.jenisKunci, row.kode_padlock || "-"),
-      picLokal: cleanText(row.picLokal, row.pic_area || "-"),
-      noTelpPic: cleanText(row.noTelpPic, ""),
+      jamAkses: cleanText(row.jamAkses ?? row.jam_akses, "08:00 - 17:00 WIB"),
+      jenisKunci: cleanText(row.jenisKunci ?? row.jenis_kunci, row.kode_padlock || "-"),
+      picLokal: cleanText(row.picLokal ?? row.pic_lokal, row.pic_area || "-"),
+      noTelpPic: cleanText(row.noTelpPic ?? row.no_telp_pic, ""),
       photos: Array.isArray(row.photos) ? row.photos : []
     };
+  }
+
+  function loadPatrolOverrides() {
+    try {
+      return JSON.parse(localStorage.getItem(STORAGE_PATROL_OVERRIDES_KEY) || "{}") || {};
+    } catch {
+      return {};
+    }
+  }
+
+  function persistPatrolOverrides() {
+    try {
+      localStorage.setItem(STORAGE_PATROL_OVERRIDES_KEY, JSON.stringify(state.patrolOverrides));
+    } catch (_) {}
+  }
+
+  function getPatrolOverrideKey(site) {
+    return site.siteId && site.siteId !== "-" ? site.siteId : site.uid;
+  }
+
+  function applyPatrolOverrideToSite(site) {
+    const key = getPatrolOverrideKey(site);
+    const saved = state.patrolOverrides[key] ?? state.patrolOverrides[site.uid];
+    if (saved == null) return site;
+    return { ...site, timPatrol: saved };
+  }
+
+  function getSheetActionUrl() {
+    return SHEET_SITES_URL.replace(/([?&])action=sites(&|$)/, (_, p1, p2) => (p2 ? p1 : "")).replace(/[?&]$/, "");
+  }
+
+  async function syncPatrolToSheet(site, timPatrol) {
+    const res = await fetch(getSheetActionUrl(), {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify({
+        action: "update_site_contact",
+        site_id: site.siteId,
+        prt_id: site.protelindoSiteId,
+        timPatrol
+      })
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    if (!data || data.ok !== true) throw new Error(data?.error || "Gagal update sheet siteapk");
+    return data;
+  }
+
+  async function commitPatrolInlineEdit(newValue) {
+    const site = state.sites.find((s) => s.uid === state.selectedSiteUid);
+    if (!site) return;
+
+    const timPatrol = cleanText(newValue, "-");
+    const key = getPatrolOverrideKey(site);
+
+    state.editingPatrolInline = false;
+    state.patrolOverrides[key] = timPatrol;
+    persistPatrolOverrides();
+
+    const idx = state.sites.findIndex((s) => s.uid === site.uid);
+    if (idx !== -1) state.sites[idx] = { ...state.sites[idx], timPatrol };
+
+    let synced = false;
+    try {
+      await syncPatrolToSheet(site, timPatrol);
+      synced = true;
+    } catch (err) {
+      console.warn("Gagal sinkron tim patroli ke sheet siteapk:", err);
+    }
+
+    openDetailPage(site.uid, { preserveInlineState: false });
+    showToast(synced ? "Tim Patroli sinkron ke sheet siteapk" : "Tim Patroli tersimpan lokal");
   }
 
   function loadCachedSites() {
@@ -273,9 +353,14 @@
     } catch (err) {
       console.warn("Gagal memuat sheet siteapk, memakai cache/fallback:", err);
     }
+
+    state.sites = state.sites.map(applyPatrolOverrideToSite);
   }
 
   async function init() {
+    state.selectedArea = "Semua";
+    state.radiusPanelOpen = false;
+    state.editingPatrolInline = false;
     updateStatusClock();
     setInterval(updateStatusClock, 30000);
     initMap();
@@ -310,6 +395,72 @@
       renderDatabaseView();
     } else if (map) {
       setTimeout(() => map.invalidateSize(), 100);
+    }
+  }
+
+  function clearInAppRoute() {
+    routeRequestSeq += 1;
+    if (routeLayer && map) {
+      map.removeLayer(routeLayer);
+      routeLayer = null;
+    }
+  }
+
+  async function drawInAppRoute(destLat, destLng, siteName = "Site") {
+    if (!map) return;
+    clearInAppRoute();
+    const reqId = routeRequestSeq;
+    showToast(`Mencari jalur ke ${siteName}...`);
+
+    const startLat = state.userPos.lat;
+    const startLng = state.userPos.lng;
+    const url = `https://router.project-osrm.org/route/v1/driving/${startLng},${startLat};${destLng},${destLat}?overview=full&geometries=geojson`;
+
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (reqId !== routeRequestSeq) return;
+      if (!data.routes || !data.routes.length) throw new Error("Rute tidak ditemukan");
+
+      const route = data.routes[0];
+      const coords = route.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
+
+      routeLayer = L.polyline(coords, {
+        color: "#2563eb",
+        weight: 5,
+        opacity: 0.9,
+        lineJoin: "round",
+        lineCap: "round"
+      }).addTo(map);
+
+      map.fitBounds(routeLayer.getBounds(), { padding: [54, 145], maxZoom: 16 });
+
+      const distKm = (route.distance / 1000).toFixed(2);
+      const durMin = Math.max(1, Math.round(route.duration / 60));
+      showToast(`Rute ke ${siteName}: ${distKm} km • ±${durMin} mnt`);
+    } catch (_) {
+      if (reqId !== routeRequestSeq) return;
+      routeLayer = L.polyline(
+        [
+          [startLat, startLng],
+          [destLat, destLng]
+        ],
+        { color: "#ff7722", weight: 4, dashArray: "6 8" }
+      ).addTo(map);
+      map.fitBounds(routeLayer.getBounds(), { padding: [54, 145], maxZoom: 16 });
+      showToast("Jalur jalan raya belum tersedia, menampilkan garis lurus");
+    }
+  }
+
+  function hideSitePanelsOnRadiusChange() {
+    state.radiusPanelOpen = false;
+    clearInAppRoute();
+    closeDetailPage();
+    el.pinSummaryCard?.classList.add("hidden");
+    if (el.radiusResultsPanel) {
+      el.radiusResultsPanel.classList.add("hidden");
+      el.radiusResultsPanel.innerHTML = "";
     }
   }
 
@@ -474,6 +625,7 @@
         }
         updateUserMapPosition(true);
         applyFiltersAndRender(false);
+        renderRadiusResultsPanel(false);
         if (!silent) showToast("Lokasi GPS berhasil diperbarui");
       },
       () => {
@@ -491,6 +643,7 @@
     if (el.gpsStatusText) el.gpsStatusText.textContent = msg;
     updateUserMapPosition(false);
     applyFiltersAndRender(false);
+    renderRadiusResultsPanel(false);
   }
 
   function updateUserMapPosition(panToUser) {
@@ -613,26 +766,13 @@
         .join("");
     }
 
-    const areasFromData = Array.from(new Set(state.sites.map((s) => s.area).filter(Boolean)));
-    const areas = Array.isArray(window.JABODETABEK_AREAS)
-      ? Array.from(new Set([...window.JABODETABEK_AREAS, ...areasFromData]))
-      : ["Semua", ...areasFromData];
-
     if (el.areaFilterList) {
-      el.areaFilterList.innerHTML = areas
-        .map((area) => {
-          const activeClass = state.selectedArea === area ? "active" : "";
-          return `
-            <button type="button" class="filter-chip ${activeClass}" data-area="${area}">
-              <span>${area === "Semua" ? "Semua Wilayah" : area}</span>
-            </button>
-          `;
-        })
-        .join("");
+      el.areaFilterList.innerHTML = "";
     }
   }
 
   function applyFiltersAndRender(fitBoundsAfter = false) {
+    state.selectedArea = "Semua";
     const q = state.searchQuery.trim().toLowerCase();
     const enriched = state.sites.map((site) => ({
       ...site,
@@ -640,7 +780,6 @@
     }));
 
     const filtered = enriched.filter((site) => {
-      if (state.selectedArea !== "Semua" && site.area !== state.selectedArea) return false;
       if (!siteMatchesTenant(site, state.selectedTenant)) return false;
       if (state.selectedRadiusKm !== "all" && site.distanceKm > Number(state.selectedRadiusKm)) return false;
       if (q) {
@@ -654,7 +793,8 @@
           site.siteType,
           site.area,
           site.alamat,
-          site.picArea
+          site.picArea,
+          site.timPatrol
         ]
           .join(" ")
           .toLowerCase();
@@ -714,6 +854,72 @@
     if (fitBoundsAfter && latLngs.length > 0) {
       map.fitBounds(L.latLngBounds(latLngs), { padding: [46, 46], maxZoom: 15 });
     }
+  }
+
+  function renderRadiusResultsPanel(forceShow = false) {
+    if (!el.radiusResultsPanel) return;
+
+    if (!forceShow && !state.radiusPanelOpen) {
+      el.radiusResultsPanel.classList.add("hidden");
+      el.radiusResultsPanel.innerHTML = "";
+      return;
+    }
+
+    const isRadiusActive = state.selectedRadiusKm !== "all";
+    const rows = state.filteredSites;
+    const queryLabel = state.searchQuery.trim() ? `"${state.searchQuery.trim()}"` : "";
+    const radiusLabel = isRadiusActive ? `Radius ${state.selectedRadiusKm} km` : "Semua Radius";
+    const labelRadius = [queryLabel, radiusLabel].filter(Boolean).join(" • ");
+
+    if (!rows.length) {
+      el.radiusResultsPanel.innerHTML = `
+        <div class="radius-panel-head">
+          <span>${escapeHtml(labelRadius)} • 0 site ditemukan</span>
+          <button type="button" class="radius-panel-close" id="btnCloseRadiusPanel">Tutup</button>
+        </div>
+        <div class="empty-state-box">Tidak ada site dalam radius ini.</div>
+      `;
+      el.radiusResultsPanel.classList.remove("hidden");
+      return;
+    }
+
+    const headHtml = `
+      <div class="radius-panel-head">
+        <span>${escapeHtml(labelRadius)} • ${rows.length} site ditemukan</span>
+        <button type="button" class="radius-panel-close" id="btnCloseRadiusPanel">Tutup</button>
+      </div>
+    `;
+
+    const cardsHtml = rows
+      .map((site) => {
+        const distText = Number.isFinite(site.distanceKm) ? formatDistance(site.distanceKm) : "-";
+        return `
+          <article class="radius-site-card">
+            <div class="db-row-top">
+              <span>No: <strong>${escapeHtml(site.no)}</strong> • ${escapeHtml(site.tenantRaw)}</span>
+              <span>${escapeHtml(distText)}</span>
+            </div>
+            <div class="db-row-title">${escapeHtml(site.siteName)}</div>
+            <div class="db-row-top">
+              <span>ID: ${escapeHtml(site.siteId)}</span>
+              <span>PRT: ${escapeHtml(site.protelindoSiteId)}</span>
+            </div>
+            <div class="db-row-top">
+              <span>Tipe: ${escapeHtml(site.siteType)}</span>
+              <span>${escapeHtml(site.area)}</span>
+            </div>
+            <div class="db-row-actions">
+              <button type="button" class="mini-btn-detail" data-radius-detail="${site.uid}">Detail</button>
+              <button type="button" class="mini-btn-route" data-radius-focus="${site.uid}">Fokus Peta</button>
+              <a href="${getGoogleMapsWebFallbackUrl(site.latitude, site.longitude)}" data-radius-route="${site.uid}" class="mini-btn-route">Rute</a>
+            </div>
+          </article>
+        `;
+      })
+      .join("");
+
+    el.radiusResultsPanel.innerHTML = headHtml + cardsHtml;
+    el.radiusResultsPanel.classList.remove("hidden");
   }
 
   function renderSearchSuggestions(forceOpen = false) {
@@ -797,6 +1003,7 @@
     if (el.pinCardRouteBtn) {
       el.pinCardRouteBtn.dataset.lat = site.latitude;
       el.pinCardRouteBtn.dataset.lng = site.longitude;
+      el.pinCardRouteBtn.dataset.name = site.siteName;
       el.pinCardRouteBtn.href = getGoogleMapsWebFallbackUrl(site.latitude, site.longitude);
     }
     if (el.pinCardDetailBtn) el.pinCardDetailBtn.dataset.siteUid = site.uid;
@@ -805,21 +1012,35 @@
     if (panMap) map.flyTo([site.latitude, site.longitude], 15, { duration: 0.55 });
   }
 
-  function openDetailPage(siteUid) {
-    const site = state.sites.find((s) => s.uid === siteUid);
-    if (!site) return;
+  function openDetailPage(siteUid, options = {}) {
+    const rawSite = state.sites.find((s) => s.uid === siteUid);
+    if (!rawSite) return;
+    const site = applyPatrolOverrideToSite(rawSite);
 
+    if (state.selectedSiteUid !== site.uid || options.preserveInlineState === false) {
+      state.editingPatrolInline = false;
+    }
     state.selectedSiteUid = site.uid;
+
     const distanceKm = calcDistanceKm(state.userPos.lat, state.userPos.lng, site.latitude, site.longitude);
     const style = getTenantStyle(site.tenant);
     const webRouteUrl = getGoogleMapsWebFallbackUrl(site.latitude, site.longitude);
 
     if (el.detailBadgesRow) {
+      const typeBadge =
+        site.siteType && site.siteType !== "-"
+          ? `<span class="area-mini-badge">${escapeHtml(site.siteType)}</span>`
+          : "";
+      const perkuatanBadge =
+        site.statusPerkuatan && site.statusPerkuatan !== "-"
+          ? `<span class="area-mini-badge">${escapeHtml(site.statusPerkuatan)}</span>`
+          : "";
+
       el.detailBadgesRow.innerHTML = `
         <span class="tenant-badge ${style.badgeClass}">${escapeHtml(site.tenantRaw)}</span>
-        <span class="area-mini-badge">${escapeHtml(site.area)}</span>
-        <span class="area-mini-badge">${escapeHtml(site.siteType)}</span>
-        <span class="area-mini-badge">${escapeHtml(site.statusPerkuatan)}</span>
+        <span class="area-mini-badge badge-area">${escapeHtml(site.area)}</span>
+        ${typeBadge}
+        ${perkuatanBadge}
       `;
     }
 
@@ -848,7 +1069,7 @@
       { label: "Kode Padlock", val: site.kodePadlock },
       { label: "Type Tower", val: site.typeTower, full: true },
       { label: "PIC Area", val: site.picArea },
-      { label: "Tim Patrol", val: site.timPatrol },
+      { label: "Tim Patrol", val: site.timPatrol, editable: true },
       { label: "Total Height", val: site.totalHeight },
       { label: "Status Perkuatan", val: site.statusPerkuatan },
       { label: "Site Type", val: site.siteType }
@@ -856,14 +1077,40 @@
 
     if (el.detailTechGrid) {
       el.detailTechGrid.innerHTML = techFields
-        .map(
-          (f) => `
-          <div class="tech-item ${f.full ? "full-span" : ""}">
-            <div class="tech-label">${escapeHtml(f.label)}</div>
-            <div class="tech-val" style="white-space:pre-line;">${escapeHtml(f.val)}</div>
-          </div>
-        `
-        )
+        .map((f) => {
+          const isPatrolEdit = f.editable && state.editingPatrolInline;
+          const bodyHtml = isPatrolEdit
+            ? `
+              <div class="patrol-inline-box">
+                <input
+                  type="text"
+                  id="inlinePatrolInput"
+                  class="patrol-inline-input"
+                  value="${escapeHtml(site.timPatrol === "-" ? "" : site.timPatrol)}"
+                  placeholder="Nama tim patroli..."
+                />
+                <div class="patrol-inline-actions">
+                  <button type="button" class="patrol-save-btn" data-patrol-save="1">Simpan</button>
+                  <button type="button" class="patrol-cancel-btn" data-patrol-cancel="1">Batal</button>
+                </div>
+              </div>
+            `
+            : `<div class="tech-val" style="white-space:pre-line;">${escapeHtml(f.val)}</div>`;
+
+          return `
+            <div class="tech-item ${f.full ? "full-span" : ""}">
+              <div class="tech-item-head">
+                <div class="tech-label">${escapeHtml(f.label)}</div>
+                ${
+                  f.editable && !state.editingPatrolInline
+                    ? `<button type="button" class="inline-edit-btn" data-edit-patrol="1">Edit</button>`
+                    : ""
+                }
+              </div>
+              ${bodyHtml}
+            </div>
+          `;
+        })
         .join("");
     }
 
@@ -893,8 +1140,10 @@
     renderPhotoGallery(site);
     el.detailPage?.classList.remove("hidden");
     el.detailPage?.setAttribute("aria-hidden", "false");
-    const scrollBody = el.detailPage?.querySelector(".detail-scroll-body");
-    if (scrollBody) scrollBody.scrollTop = 0;
+    if (options.resetScroll !== false) {
+      const scrollBody = el.detailPage?.querySelector(".detail-scroll-body");
+      if (scrollBody) scrollBody.scrollTop = 0;
+    }
   }
 
   function normalizeWaPhone(phone) {
@@ -903,6 +1152,7 @@
   }
 
   function closeDetailPage() {
+    state.editingPatrolInline = false;
     el.detailPage?.classList.add("hidden");
     el.detailPage?.setAttribute("aria-hidden", "true");
   }
@@ -1051,6 +1301,23 @@
       btn.addEventListener("click", () => switchTab(btn.dataset.tab));
     });
 
+    el.resultCounterBadge?.addEventListener("click", () => {
+      if (!state.filteredSites.length) {
+        showToast("Tidak ada site untuk ditampilkan");
+        return;
+      }
+      el.pinSummaryCard?.classList.add("hidden");
+      state.radiusPanelOpen = !state.radiusPanelOpen;
+      renderRadiusResultsPanel(state.radiusPanelOpen);
+    });
+
+    el.resultCounterBadge?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        el.resultCounterBadge.click();
+      }
+    });
+
     el.dbSearchInput?.addEventListener("input", () => {
       state.dbPage = 1;
       renderDatabaseView();
@@ -1068,6 +1335,7 @@
       renderFilterChips();
       applyFiltersAndRender(false);
       renderDatabaseView();
+      renderRadiusResultsPanel(false);
       showToast(`Sinkron selesai (${state.sites.length} site)`);
     });
 
@@ -1092,7 +1360,7 @@
       }
       const detailBtn = e.target.closest("[data-db-detail]");
       if (detailBtn) {
-        openDetailPage(detailBtn.dataset.dbDetail);
+        openDetailPage(detailBtn.dataset.dbDetail, { preserveInlineState: false });
         return;
       }
       const mapBtn = e.target.closest("[data-db-map]");
@@ -1111,6 +1379,7 @@
       el.clearSearchBtn?.classList.toggle("hidden", !state.searchQuery);
       applyFiltersAndRender(false);
       renderSearchSuggestions(false);
+      renderRadiusResultsPanel(false);
     });
 
     el.searchForm?.addEventListener("submit", (e) => {
@@ -1118,6 +1387,7 @@
       state.searchQuery = el.searchInput?.value || "";
       applyFiltersAndRender(true);
       renderSearchSuggestions(true);
+      renderRadiusResultsPanel(false);
     });
 
     el.clearSearchBtn?.addEventListener("click", () => {
@@ -1126,6 +1396,7 @@
       el.clearSearchBtn.classList.add("hidden");
       el.searchSuggestions?.classList.add("hidden");
       applyFiltersAndRender(true);
+      renderRadiusResultsPanel(false);
     });
 
     el.searchSuggestions?.addEventListener("pointerdown", (e) => {
@@ -1154,14 +1425,7 @@
       state.selectedTenant = chip.dataset.tenant;
       renderFilterChips();
       applyFiltersAndRender(true);
-    });
-
-    el.areaFilterList?.addEventListener("click", (e) => {
-      const chip = e.target.closest("[data-area]");
-      if (!chip) return;
-      state.selectedArea = chip.dataset.area;
-      renderFilterChips();
-      applyFiltersAndRender(true);
+      renderRadiusResultsPanel(false);
     });
 
     el.radiusFilterGroup?.addEventListener("click", (e) => {
@@ -1169,8 +1433,44 @@
       if (!btn) return;
       state.selectedRadiusKm = btn.dataset.radius;
       el.radiusFilterGroup.querySelectorAll(".radius-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      hideSitePanelsOnRadiusChange();
       drawRadiusCircle();
       applyFiltersAndRender(true);
+    });
+
+    el.radiusResultsPanel?.addEventListener("click", (e) => {
+      if (e.target.closest("#btnCloseRadiusPanel")) {
+        state.radiusPanelOpen = false;
+        el.radiusResultsPanel.classList.add("hidden");
+        el.radiusResultsPanel.innerHTML = "";
+        return;
+      }
+
+      const detailBtn = e.target.closest("[data-radius-detail]");
+      if (detailBtn) {
+        openDetailPage(detailBtn.dataset.radiusDetail, { preserveInlineState: false });
+        return;
+      }
+
+      const focusBtn = e.target.closest("[data-radius-focus]");
+      if (focusBtn) {
+        selectSite(focusBtn.dataset.radiusFocus, true);
+        state.radiusPanelOpen = false;
+        el.radiusResultsPanel.classList.add("hidden");
+        return;
+      }
+
+      const routeLink = e.target.closest("[data-radius-route]");
+      if (routeLink) {
+        const site = state.sites.find((s) => s.uid === routeLink.dataset.radiusRoute);
+        if (site) {
+          e.preventDefault();
+          state.radiusPanelOpen = false;
+          el.radiusResultsPanel.classList.add("hidden");
+          selectSite(site.uid, false);
+          drawInAppRoute(site.latitude, site.longitude, site.siteName);
+        }
+      }
     });
 
     el.btnLayerMenu?.addEventListener("click", (e) => {
@@ -1186,19 +1486,25 @@
     el.btnLocateMe?.addEventListener("click", () => detectUserLocation(false));
     el.gpsStatusPill?.addEventListener("click", () => detectUserLocation(false));
 
-    el.btnClosePinCard?.addEventListener("click", () => el.pinSummaryCard?.classList.add("hidden"));
+    el.btnClosePinCard?.addEventListener("click", () => {
+      clearInAppRoute();
+      el.pinSummaryCard?.classList.add("hidden");
+    });
 
     el.pinCardRouteBtn?.addEventListener("click", (e) => {
+      e.preventDefault();
       const lat = parseFloat(el.pinCardRouteBtn.dataset.lat);
       const lng = parseFloat(el.pinCardRouteBtn.dataset.lng);
-      if (Number.isFinite(lat) && Number.isFinite(lng) && (isIosDevice() || isAndroidDevice())) {
-        e.preventDefault();
-        openExternalRoute(lat, lng);
+      const name = el.pinCardRouteBtn.dataset.name || el.pinCardName?.textContent || "Site";
+      if (Number.isFinite(lat) && Number.isFinite(lng)) {
+        drawInAppRoute(lat, lng, name);
       }
     });
 
     el.pinCardDetailBtn?.addEventListener("click", () => {
-      if (el.pinCardDetailBtn.dataset.siteUid) openDetailPage(el.pinCardDetailBtn.dataset.siteUid);
+      if (el.pinCardDetailBtn.dataset.siteUid) {
+        openDetailPage(el.pinCardDetailBtn.dataset.siteUid, { preserveInlineState: false });
+      }
     });
 
     [el.detailTopRouteBtn, el.detailGmapsBtn].forEach((btn) => {
@@ -1215,6 +1521,42 @@
     el.btnDetailBack?.addEventListener("click", closeDetailPage);
     el.copySiteIdBtn?.addEventListener("click", () => copyText(el.detailSiteId?.textContent || "", "Site ID"));
     el.copyProtelindoBtn?.addEventListener("click", () => copyText(el.detailProtelindoId?.textContent || "", "Protelindo Site ID"));
+
+    el.detailTechGrid?.addEventListener("click", (e) => {
+      if (e.target.closest("[data-edit-patrol]")) {
+        state.editingPatrolInline = true;
+        openDetailPage(state.selectedSiteUid, { preserveInlineState: true, resetScroll: false });
+        setTimeout(() => {
+          const inp = document.getElementById("inlinePatrolInput");
+          inp?.focus();
+          inp?.select();
+        }, 30);
+        return;
+      }
+
+      if (e.target.closest("[data-patrol-cancel]")) {
+        state.editingPatrolInline = false;
+        openDetailPage(state.selectedSiteUid, { preserveInlineState: true, resetScroll: false });
+        return;
+      }
+
+      if (e.target.closest("[data-patrol-save]")) {
+        const inp = document.getElementById("inlinePatrolInput");
+        commitPatrolInlineEdit(inp?.value ?? "");
+      }
+    });
+
+    el.detailTechGrid?.addEventListener("keydown", (e) => {
+      if (e.target.id !== "inlinePatrolInput") return;
+      if (e.key === "Enter") {
+        e.preventDefault();
+        commitPatrolInlineEdit(e.target.value);
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        state.editingPatrolInline = false;
+        openDetailPage(state.selectedSiteUid, { preserveInlineState: true, resetScroll: false });
+      }
+    });
 
     el.btnAddPhoto?.addEventListener("click", () => el.photoFileInput?.click());
     el.photoFileInput?.addEventListener("change", (e) => {
