@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Site Iforte" />
+  <meta name="theme-color" content="#FF8533" />
+  <title>Cari Database Site Iforte</title>
+
+  <link rel="manifest" href="manifest.json" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <!-- Leaflet & MarkerCluster -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
+
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="device-stage">
+    <div class="iphone-16-pro" id="appShell">
+      <div class="iphone-status-bar" aria-hidden="true">
+        <span class="status-time" id="statusTime">09:41</span>
+        <div class="dynamic-island">
+          <span class="island-camera"></span>
+        </div>
+        <div class="status-icons">
+          <span class="signal-bars"><i></i><i></i><i></i><i></i></span>
+          <span class="wifi-icon">5G</span>
+          <span class="battery-icon"><span class="battery-fill"></span></span>
+        </div>
+      </div>
+
+      <div class="app-screen">
+        <!-- Top Header & Search Section -->
+        <header class="app-header">
+          <div class="header-top-row">
+            <div class="brand-wrap">
+              <div class="brand-logo">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 2L12 22" />
+                  <path d="M7 22L12 7L17 22" />
+                  <path d="M8.5 16H15.5" />
+                  <circle cx="12" cy="5" r="2" fill="currentColor" />
+                  <path d="M5 9.5a9.9 9.9 0 0 1 0-5" />
+                  <path d="M19 4.5a9.9 9.9 0 0 1 0 5" />
+                </svg>
+              </div>
+              <div>
+                <h1 class="app-title">Cari Database Site Iforte</h1>
+                <div class="gps-status-pill" id="gpsStatusPill" title="Ketuk untuk perbarui GPS">
+                  <span class="gps-dot" id="gpsDot"></span>
+                  <span id="gpsStatusText">Mendeteksi GPS...</span>
+                </div>
+              </div>
+            </div>
+            <button class="icon-pill-btn" id="btnDriveSettings" title="Pengaturan Google Drive" aria-label="Pengaturan Google Drive">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M12 3l7.5 13h-5L7 3h5z" />
+                <path d="M7 3L2 12l2.5 4.5L9.5 8 7 3z" />
+                <path d="M4.5 16.5L7 21h12.5l2.5-4.5H4.5z" />
+              </svg>
+              <span class="drive-badge-dot" id="driveStatusDot"></span>
+            </button>
+          </div>
+
+          <!-- Search Bar with OK Button & Suggestions Dropdown -->
+          <form class="search-bar-form" id="searchForm" autocomplete="off">
+            <div class="search-input-wrap">
+              <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <circle cx="11" cy="11" r="8" />
+                <path d="m21 21-4.3-4.3" />
+              </svg>
+              <input
+                type="text"
+                id="searchInput"
+                class="search-input"
+                placeholder="Cari Site ID, Nama Site, atau Tenant..."
+                aria-label="Cari Site ID, Nama Site, atau Tenant"
+              />
+              <button type="button" class="clear-search-btn hidden" id="clearSearchBtn" aria-label="Hapus pencarian">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
+                  <path d="M18 6 6 18M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+            <button type="submit" class="btn-ok-search" id="btnOkSearch">OK</button>
+
+            <div class="search-suggestions hidden" id="searchSuggestions" role="listbox" aria-label="Daftar hasil pencarian"></div>
+          </form>
+
+          <!-- Filter Row 1: Tenant -->
+          <div class="filter-strip-wrap">
+            <div class="chip-scroll" id="tenantFilterList" role="tablist" aria-label="Filter Tenant"></div>
+          </div>
+
+          <!-- Filter Row 2: Wilayah -->
+          <div class="filter-strip-wrap area-strip">
+            <div class="chip-scroll" id="areaFilterList" role="tablist" aria-label="Filter Wilayah Jabodetabek"></div>
+          </div>
+        </header>
+
+        <!-- Interactive Map Area -->
+        <main class="main-content">
+          <section class="map-section" id="mapSection">
+            <div id="map"></div>
+
+            <div class="map-top-overlay">
+              <div class="result-counter-badge" id="resultCounterBadge">
+                <span class="pulse-dot"></span>
+                <span id="resultCountText">0 Site</span>
+              </div>
+
+              <div class="radius-pill-group" id="radiusFilterGroup" aria-label="Filter Radius">
+                <button type="button" class="radius-btn active" data-radius="all">Semua</button>
+                <button type="button" class="radius-btn" data-radius="1">1 km</button>
+                <button type="button" class="radius-btn" data-radius="3">3 km</button>
+                <button type="button" class="radius-btn" data-radius="5">5 km</button>
+                <button type="button" class="radius-btn" data-radius="10">10 km</button>
+              </div>
+            </div>
+
+            <div class="map-side-controls">
+              <div class="layer-switcher-wrap">
+                <button type="button" class="map-fab" id="btnLayerMenu" title="Mode Peta" aria-label="Mode Peta">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polygon points="12 2 2 7 12 12 22 7 12 2" />
+                    <polyline points="2 17 12 22 22 17" />
+                    <polyline points="2 12 12 17 22 12" />
+                  </svg>
+                </button>
+                <div class="layer-popover hidden" id="layerPopover">
+                  <div class="layer-popover-title">Mode Peta</div>
+                  <button type="button" class="layer-option active" data-layer="standard">
+                    <span class="layer-swatch swatch-std"></span>
+                    <span>Standar</span>
+                  </button>
+                  <button type="button" class="layer-option" data-layer="satellite">
+                    <span class="layer-swatch swatch-sat"></span>
+                    <span>Satelit</span>
+                  </button>
+                  <button type="button" class="layer-option" data-layer="traffic">
+                    <span class="layer-swatch swatch-trf"></span>
+                    <span>Lalu Lintas</span>
+                  </button>
+                </div>
+              </div>
+
+              <button type="button" class="map-fab" id="btnLocateMe" title="Lokasi Saya" aria-label="Lokasi Saya">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <circle cx="12" cy="12" r="3" />
+                  <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+                  <circle cx="12" cy="12" r="7" />
+                </svg>
+              </button>
+            </div>
+
+            <div class="traffic-legend hidden" id="trafficLegend">
+              <span class="trf-label">Lalin Jabodetabek:</span>
+              <span class="trf-item"><i class="trf-green"></i>Lancar</span>
+              <span class="trf-item"><i class="trf-amber"></i>Padat</span>
+              <span class="trf-item"><i class="trf-red"></i>Macet</span>
+            </div>
+
+            <div class="pin-summary-card hidden" id="pinSummaryCard">
+              <button type="button" class="pin-card-close" id="btnClosePinCard" aria-label="Tutup ringkasan">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
+                  <path d="M18 6 6 18M6 6l12 12" />
+                </svg>
+              </button>
+              <div class="pin-card-header">
+                <span class="tenant-badge" id="pinCardTenant">TSEL</span>
+                <span class="distance-badge" id="pinCardDistance">0.4 km</span>
+                <span class="area-mini-badge" id="pinCardArea">Jakarta Pusat</span>
+              </div>
+              <h3 class="pin-card-title" id="pinCardName">Site Name</h3>
+              <p class="pin-card-sub" id="pinCardCoords">-6.175392, 106.827153</p>
+              <div class="pin-card-actions">
+                <a href="#" rel="noopener noreferrer" class="btn-route-sm" id="pinCardRouteBtn">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                    <polygon points="3 11 22 2 13 21 11 13 3 11" />
+                  </svg>
+                  Buka Rute
+                </a>
+                <button type="button" class="btn-detail-sm" id="pinCardDetailBtn">
+                  Detail Site
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                    <path d="m9 18 6-6-6-6" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Disembunyikan via CSS agar peta & pin summary lebih lega -->
+          <section class="bottom-sheet" id="bottomSheet" data-state="peek">
+            <div class="sheet-handle-area" id="sheetHandle" role="button" tabindex="0" aria-label="Tarik daftar site">
+              <div class="sheet-grabber"></div>
+              <div class="sheet-header-row">
+                <div class="sheet-title-wrap">
+                  <h2 class="sheet-title">Daftar Site Terdekat</h2>
+                  <span class="sheet-subtitle" id="sheetSubtitle">Diurutkan dari lokasi Anda</span>
+                </div>
+                <button type="button" class="sheet-toggle-btn" id="btnToggleSheet">
+                  <span id="sheetToggleLabel">Perluas</span>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
+                    <path d="m18 15-6-6-6 6" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+            <div class="site-list-scroll" id="siteListContainer"></div>
+          </section>
+        </main>
+
+        <!-- Database Tab View -->
+        <section id="databaseView" class="database-view hidden" aria-label="Database Site">
+          <div class="db-header">
+            <div>
+              <h2>Database Site</h2>
+              <p id="dbSummaryText">Memuat data siteapk...</p>
+            </div>
+            <button type="button" id="btnDbSync" class="db-sync-btn">Sync Sheet</button>
+          </div>
+
+          <div class="db-toolbar">
+            <input type="search" id="dbSearchInput" placeholder="Cari No, Site ID, Protelindo, Nama..." />
+            <select id="dbTenantSelect" aria-label="Filter Tenant Database">
+              <option value="Semua">Semua Tenant</option>
+              <option value="TSEL">TSEL</option>
+              <option value="XL">XL</option>
+              <option value="IOH">IOH</option>
+              <option value="Naked Tower">Naked Tower</option>
+            </select>
+          </div>
+
+          <div id="dbListContainer" class="db-list-container"></div>
+        </section>
+
+        <!-- Fixed Bottom Navigation -->
+        <nav class="bottom-nav" aria-label="Navigasi Utama">
+          <button type="button" class="nav-tab active" data-tab="beranda">
+            <span class="nav-icon">🗺️</span>
+            <span class="nav-label">Beranda</span>
+          </button>
+          <button type="button" class="nav-tab" data-tab="database">
+            <span class="nav-icon">🗃️</span>
+            <span class="nav-label">Database</span>
+          </button>
+        </nav>
+
+        <!-- Site Detail Full-Screen Modal Page -->
+        <section class="detail-page hidden" id="detailPage" aria-hidden="true">
+          <div class="detail-topbar">
+            <button type="button" class="detail-back-btn" id="btnDetailBack" aria-label="Kembali">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
+                <path d="m15 18-6-6 6-6" />
+              </svg>
+              <span>Kembali</span>
+            </button>
+            <div class="detail-topbar-title">Detail Data Site</div>
+            <a href="#" rel="noopener noreferrer" class="detail-top-route" id="detailTopRouteBtn">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <polygon points="3 11 22 2 13 21 11 13 3 11" />
+              </svg>
+              Rute
+            </a>
+          </div>
+
+          <div class="detail-scroll-body" id="detailScrollBody">
+            <div class="detail-hero-card">
+              <div class="detail-badges-row" id="detailBadgesRow"></div>
+              <h2 class="detail-site-name" id="detailSiteName">-</h2>
+              <div class="detail-ids-row">
+                <button type="button" class="copy-chip" id="copySiteIdBtn" title="Salin Site ID">
+                  <span>Site ID: <strong id="detailSiteId">-</strong></span>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                </button>
+                <button type="button" class="copy-chip" id="copyProtelindoBtn" title="Salin Protelindo ID">
+                  <span>Protelindo: <strong id="detailProtelindoId">-</strong></span>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                </button>
+              </div>
+              <div class="detail-distance-bar">
+                <div class="dist-info">
+                  <span class="dist-label">Jarak dari Anda</span>
+                  <span class="dist-value" id="detailDistance">-</span>
+                </div>
+                <a href="#" rel="noopener noreferrer" class="btn-open-gmaps" id="detailGmapsBtn">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                    <polygon points="3 11 22 2 13 21 11 13 3 11" />
+                  </svg>
+                  Buka Rute Google Maps
+                </a>
+              </div>
+            </div>
+
+            <div class="detail-card">
+              <div class="detail-card-head">
+                <span class="section-icon">📡</span>
+                <h3>Informasi Teknis &amp; Lokasi</h3>
+              </div>
+              <div class="tech-grid" id="detailTechGrid"></div>
+            </div>
+
+            <div class="detail-card">
+              <div class="detail-card-head">
+                <span class="section-icon">🔑</span>
+                <h3>Akses &amp; Kontak Lapangan</h3>
+              </div>
+              <div class="access-info-list" id="detailAccessList"></div>
+              <div class="contact-action-row" id="detailContactActions"></div>
+            </div>
+
+            <div class="detail-card">
+              <div class="detail-card-head space-between">
+                <div class="head-left">
+                  <span class="section-icon">📸</span>
+                  <h3>Galeri Foto Site</h3>
+                </div>
+                <span class="drive-sync-pill" id="detailDrivePill">
+                  <span class="sync-dot"></span>
+                  Google Drive Siap
+                </span>
+              </div>
+
+              <div class="photo-upload-box">
+                <input type="file" id="photoFileInput" accept="image/*" capture="environment" class="hidden" />
+                <div class="upload-controls-row">
+                  <select id="photoCategorySelect" class="photo-cat-select" aria-label="Kategori Foto">
+                    <option value="Kondisi Tower">Kondisi Tower</option>
+                    <option value="Padlock & Gerbang">Padlock &amp; Gerbang</option>
+                    <option value="Shelter / Perangkat">Shelter / Perangkat</option>
+                    <option value="Akses Jalan">Akses Jalan</option>
+                    <option value="Perkuatan">Perkuatan</option>
+                  </select>
+                  <button type="button" class="btn-upload-photo" id="btnAddPhoto">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                      <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                      <circle cx="12" cy="13" r="4" />
+                    </svg>
+                    Tambah Foto &amp; Simpan Drive
+                  </button>
+                </div>
+                <p class="upload-hint" id="driveTargetHint">Tersimpan otomatis ke folder Google Drive terdaftar.</p>
+              </div>
+
+              <div class="photo-gallery-grid" id="photoGalleryGrid"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Google Drive Settings Modal -->
+        <div class="modal-backdrop hidden" id="driveModal">
+          <div class="modal-sheet">
+            <div class="modal-head">
+              <h3>Integrasi Google Drive</h3>
+              <button type="button" class="modal-close" id="btnCloseDriveModal">&times;</button>
+            </div>
+            <p class="modal-desc">
+              Hubungkan folder Google Drive terdaftar Anda agar foto kondisi site langsung terunggah ke Drive. Tanpa konfigurasi OAuth, foto tetap tersimpan lokal di perangkat &amp; masuk antrean sinkronisasi Drive.
+            </p>
+            <div class="form-group">
+              <label for="driveFolderNameInput">Nama Folder Terdaftar</label>
+              <input type="text" id="driveFolderNameInput" value="iForte_Site_Photos_Jabodetabek" />
+            </div>
+            <div class="form-group">
+              <label for="driveFolderIdInput">Google Drive Folder ID (Opsional)</label>
+              <input type="text" id="driveFolderIdInput" placeholder="Contoh: 1A2B3C4D5E6F7G8H9I0J" />
+            </div>
+            <div class="form-group">
+              <label for="driveClientIdInput">Google OAuth Client ID (Opsional untuk Upload Langsung)</label>
+              <input type="text" id="driveClientIdInput" placeholder="xxxx.apps.googleusercontent.com" />
+            </div>
+            <div class="modal-actions">
+              <button type="button" class="btn-secondary" id="btnConnectGoogleAuth">Hubungkan Akun Google</button>
+              <button type="button" class="btn-primary-orange" id="btnSaveDriveConfig">Simpan Pengaturan</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Photo Lightbox -->
+        <div class="lightbox-backdrop hidden" id="photoLightbox">
+          <button type="button" class="lightbox-close" id="btnCloseLightbox">&times;</button>
+          <img src="" alt="Preview Foto Site" id="lightboxImg" />
+          <div class="lightbox-caption" id="lightboxCaption"></div>
+        </div>
+
+        <!-- Toast Notification -->
+        <div class="toast-banner hidden" id="toastBanner"></div>
+      </div>
+
+      <div class="iphone-home-indicator" aria-hidden="true"></div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
