@@ -100,8 +100,19 @@
             <div class="chip-scroll" id="tenantFilterList" role="tablist" aria-label="Filter Tenant"></div>
           </div>
 
-          <!-- Filter Row 2: Wilayah -->
-          <div class="filter-strip-wrap area-strip">
+          <!-- Filter Row 2: Radius (menggantikan posisi Semua Wilayah / Jabodetabek / Tangerang) -->
+          <div class="filter-strip-wrap radius-strip">
+            <div class="radius-pill-group header-radius-group" id="radiusFilterGroup" aria-label="Filter Radius">
+              <button type="button" class="radius-btn active" data-radius="all">Semua</button>
+              <button type="button" class="radius-btn" data-radius="1">1 km</button>
+              <button type="button" class="radius-btn" data-radius="3">3 km</button>
+              <button type="button" class="radius-btn" data-radius="5">5 km</button>
+              <button type="button" class="radius-btn" data-radius="10">10 km</button>
+            </div>
+          </div>
+
+          <!-- Filter Row 3: Wilayah (disembunyikan) -->
+          <div class="filter-strip-wrap area-strip hidden" aria-hidden="true">
             <div class="chip-scroll" id="areaFilterList" role="tablist" aria-label="Filter Wilayah Jabodetabek"></div>
           </div>
         </header>
@@ -112,18 +123,12 @@
             <div id="map"></div>
 
             <div class="map-top-overlay">
-              <div class="result-counter-badge" id="resultCounterBadge">
+              <div class="result-counter-badge" id="resultCounterBadge" role="button" tabindex="0" title="Ketuk untuk lihat daftar detail site">
                 <span class="pulse-dot"></span>
                 <span id="resultCountText">0 Site</span>
               </div>
 
-              <div class="radius-pill-group" id="radiusFilterGroup" aria-label="Filter Radius">
-                <button type="button" class="radius-btn active" data-radius="all">Semua</button>
-                <button type="button" class="radius-btn" data-radius="1">1 km</button>
-                <button type="button" class="radius-btn" data-radius="3">3 km</button>
-                <button type="button" class="radius-btn" data-radius="5">5 km</button>
-                <button type="button" class="radius-btn" data-radius="10">10 km</button>
-              </div>
+              <div class="radius-results-panel hidden" id="radiusResultsPanel" aria-label="Daftar site dalam radius"></div>
             </div>
 
             <div class="map-side-controls">
