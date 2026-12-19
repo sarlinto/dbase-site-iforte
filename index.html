@@ -100,7 +100,7 @@
             <div class="chip-scroll" id="tenantFilterList" role="tablist" aria-label="Filter Tenant"></div>
           </div>
 
-          <!-- Filter Row 2: Radius (menggantikan posisi Semua Wilayah / Jabodetabek / Tangerang) -->
+          <!-- Filter Row 2: Radius -->
           <div class="filter-strip-wrap radius-strip">
             <div class="radius-pill-group header-radius-group" id="radiusFilterGroup" aria-label="Filter Radius">
               <button type="button" class="radius-btn active" data-radius="all">Semua</button>
@@ -120,6 +120,11 @@
         <!-- Interactive Map Area -->
         <main class="main-content">
           <section class="map-section" id="mapSection">
+            <div class="origin-banner hidden" id="originBanner">
+              <span id="originBannerText">Acuan: GPS</span>
+              <button type="button" class="origin-reset-btn" id="btnResetOrigin">Reset GPS</button>
+            </div>
+
             <div id="map"></div>
 
             <div class="map-top-overlay">
@@ -199,11 +204,13 @@
                     <path d="m9 18 6-6-6-6" />
                   </svg>
                 </button>
+                <button type="button" class="btn-origin-sm" id="pinCardOriginBtn">
+                  Jadikan Acuan
+                </button>
               </div>
             </div>
           </section>
 
-          <!-- Disembunyikan via CSS agar peta & pin summary lebih lega -->
           <section class="bottom-sheet" id="bottomSheet" data-state="peek">
             <div class="sheet-handle-area" id="sheetHandle" role="button" tabindex="0" aria-label="Tarik daftar site">
               <div class="sheet-grabber"></div>
@@ -294,7 +301,7 @@
               </div>
               <div class="detail-distance-bar">
                 <div class="dist-info">
-                  <span class="dist-label">Jarak dari Anda</span>
+                  <span class="dist-label">Jarak dari titik acuan</span>
                   <span class="dist-value" id="detailDistance">-</span>
                 </div>
                 <a href="#" rel="noopener noreferrer" class="btn-open-gmaps" id="detailGmapsBtn">
