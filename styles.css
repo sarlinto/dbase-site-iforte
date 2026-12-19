@@ -477,6 +477,43 @@ body {
   height: 100%;
 }
 
+/* Origin Banner (Site Acuan Mode) */
+.origin-banner {
+  position: absolute;
+  top: 10px;
+  right: 60px;
+  z-index: 650;
+  max-width: calc(100% - 190px);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px 5px 11px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.92);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.22);
+}
+
+.origin-banner span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.origin-reset-btn {
+  border: 0;
+  border-radius: 999px;
+  padding: 3px 8px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 800;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
 .map-top-overlay {
   position: absolute;
   top: 10px;
@@ -751,22 +788,24 @@ body {
 .pin-card-actions {
   margin-top: 10px;
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 6px;
 }
 
 .btn-route-sm,
-.btn-detail-sm {
+.btn-detail-sm,
+.btn-origin-sm {
   height: 36px;
   border-radius: 12px;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 800;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 4px;
   text-decoration: none;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .btn-route-sm {
@@ -779,6 +818,13 @@ body {
   background: var(--accent);
   color: #fff;
   border: 0;
+}
+
+.btn-origin-sm {
+  padding: 0 10px;
+  background: #f8fafc;
+  color: var(--text-main);
+  border: 1px solid rgba(15, 23, 42, 0.16);
 }
 
 .btn-route-sm svg,
@@ -1521,6 +1567,15 @@ body {
   background: #2563eb;
   border: 3px solid #fff;
   box-shadow: 0 0 0 5px rgba(37, 99, 235, 0.25);
+}
+
+.anchor-site-marker {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #0f172a;
+  border: 3px solid var(--accent);
+  box-shadow: 0 0 0 5px rgba(255, 119, 34, 0.3);
 }
 
 .pin-bubble {
