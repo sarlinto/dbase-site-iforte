@@ -21,6 +21,8 @@
     radiusPanelOpen: false,
     editingPatrolInline: false,
     mapMode: "standard",
+    originMode: "gps",
+    anchorSiteUid: null,
     userPos: { ...DEFAULT_COORDS },
     gpsActive: false,
     selectedSiteUid: null,
@@ -39,6 +41,7 @@
   let trafficLayerGroup;
   let clusterGroup;
   let userMarker;
+  let anchorMarker = null;
   let radiusCircle;
   let routeLayer = null;
   let routeRequestSeq = 0;
@@ -51,6 +54,10 @@
     gpsStatusText: document.getElementById("gpsStatusText"),
     driveStatusDot: document.getElementById("driveStatusDot"),
     btnDriveSettings: document.getElementById("btnDriveSettings"),
+
+    originBanner: document.getElementById("originBanner"),
+    originBannerText: document.getElementById("originBannerText"),
+    btnResetOrigin: document.getElementById("btnResetOrigin"),
 
     searchForm: document.getElementById("searchForm"),
     searchInput: document.getElementById("searchInput"),
@@ -79,6 +86,7 @@
     pinCardCoords: document.getElementById("pinCardCoords"),
     pinCardRouteBtn: document.getElementById("pinCardRouteBtn"),
     pinCardDetailBtn: document.getElementById("pinCardDetailBtn"),
+    pinCardOriginBtn: document.getElementById("pinCardOriginBtn"),
 
     bottomSheet: document.getElementById("bottomSheet"),
     sheetHandle: document.getElementById("sheetHandle"),
@@ -357,6 +365,99 @@
     state.sites = state.sites.map(applyPatrolOverrideToSite);
   }
 
+  function getActiveOrigin() {
+    if (state.originMode === "site" && state.anchorSiteUid) {
+      const anchor = state.sites.find((s) => s.uid === state.anchorSiteUid);
+      if (anchor && anchor.latitude !== null && anchor.longitude !== null) {
+        return {
+          mode: "site",
+          lat: anchor.latitude,
+          lng: anchor.longitude,
+          label: `${anchor.siteName} (${anchor.siteId})`,
+          siteUid: anchor.uid
+        };
+      }
+    }
+    return {
+      mode: "gps",
+      lat: state.userPos.lat,
+      lng: state.userPos.lng,
+      label: state.gpsActive ? "GPS Aktif" : "GPS Default",
+      siteUid: null
+    };
+  }
+
+  function syncAnchorMarker() {
+    if (!map) return;
+    const origin = getActiveOrigin();
+
+    if (origin.mode !== "site") {
+      if (anchorMarker) {
+        map.removeLayer(anchorMarker);
+        anchorMarker = null;
+      }
+      return;
+    }
+
+    const icon = L.divIcon({
+      className: "",
+      html: `<div class="anchor-site-marker" title="Titik Acuan: ${escapeHtml(origin.label)}"></div>`,
+      iconSize: [20, 20],
+      iconAnchor: [10, 10]
+    });
+
+    if (!anchorMarker) {
+      anchorMarker = L.marker([origin.lat, origin.lng], { icon, zIndexOffset: 1100 }).addTo(map);
+    } else {
+      anchorMarker.setLatLng([origin.lat, origin.lng]);
+      anchorMarker.setIcon(icon);
+    }
+  }
+
+  function updateOriginBannerUI() {
+    const origin = getActiveOrigin();
+    syncAnchorMarker();
+    if (!el.originBanner || !el.originBannerText) return;
+    if (origin.mode === "site") {
+      el.originBannerText.textContent = `Acuan: ${origin.label}`;
+      el.originBanner.classList.remove("hidden");
+    } else {
+      el.originBanner.classList.add("hidden");
+    }
+  }
+
+  function setSiteAsOrigin(siteUid) {
+    const site = state.sites.find((s) => s.uid === siteUid);
+    if (!site || site.latitude === null || site.longitude === null) return;
+
+    state.originMode = "site";
+    state.anchorSiteUid = site.uid;
+    state.searchQuery = "";
+    if (el.searchInput) el.searchInput.value = "";
+    el.clearSearchBtn?.classList.add("hidden");
+    el.pinSummaryCard?.classList.add("hidden");
+    clearInAppRoute();
+
+    updateOriginBannerUI();
+    drawRadiusCircle();
+    applyFiltersAndRender(false);
+    renderRadiusResultsPanel(true);
+    map.flyTo([site.latitude, site.longitude], 14, { duration: 0.55 });
+    showToast(`Acuan dipindah ke ${site.siteName}`);
+  }
+
+  function resetOriginToGps() {
+    state.originMode = "gps";
+    state.anchorSiteUid = null;
+    clearInAppRoute();
+    updateOriginBannerUI();
+    drawRadiusCircle();
+    applyFiltersAndRender(false);
+    renderRadiusResultsPanel(false);
+    map.flyTo([state.userPos.lat, state.userPos.lng], 13, { duration: 0.55 });
+    showToast("Acuan kembali ke GPS");
+  }
+
   async function init() {
     state.selectedArea = "Semua";
     state.radiusPanelOpen = false;
@@ -366,6 +467,7 @@
     initMap();
     bindEvents();
     updateDriveStatusUI();
+    updateOriginBannerUI();
 
     await loadSitesData();
     renderFilterChips();
@@ -412,8 +514,9 @@
     const reqId = routeRequestSeq;
     showToast(`Mencari jalur ke ${siteName}...`);
 
-    const startLat = state.userPos.lat;
-    const startLng = state.userPos.lng;
+    const origin = getActiveOrigin();
+    const startLat = origin.lat;
+    const startLng = origin.lng;
     const url = `https://router.project-osrm.org/route/v1/driving/${startLng},${startLat};${destLng},${destLat}?overview=full&geometries=geojson`;
 
     try {
@@ -515,6 +618,7 @@
           <div class="db-row-actions">
             <button type="button" class="mini-btn-detail" data-db-detail="${site.uid}">Detail</button>
             <button type="button" class="mini-btn-route" data-db-map="${site.uid}">Lihat di Peta</button>
+            <button type="button" class="mini-btn-route" data-db-origin="${site.uid}">Jadikan Acuan</button>
           </div>
         </article>
       `
@@ -623,7 +727,7 @@
         if (el.gpsStatusText) {
           el.gpsStatusText.textContent = `GPS Aktif (${state.userPos.lat.toFixed(4)}, ${state.userPos.lng.toFixed(4)})`;
         }
-        updateUserMapPosition(true);
+        updateUserMapPosition(state.originMode === "gps");
         applyFiltersAndRender(false);
         renderRadiusResultsPanel(false);
         if (!silent) showToast("Lokasi GPS berhasil diperbarui");
@@ -650,7 +754,9 @@
     if (!userMarker) return;
     userMarker.setLatLng([state.userPos.lat, state.userPos.lng]);
     drawRadiusCircle();
-    if (panToUser) map.flyTo([state.userPos.lat, state.userPos.lng], 13, { duration: 0.7 });
+    if (panToUser && state.originMode === "gps") {
+      map.flyTo([state.userPos.lat, state.userPos.lng], 13, { duration: 0.7 });
+    }
   }
 
   function drawRadiusCircle() {
@@ -659,12 +765,13 @@
       radiusCircle = null;
     }
     if (state.selectedRadiusKm === "all") return;
-    radiusCircle = L.circle([state.userPos.lat, state.userPos.lng], {
+    const origin = getActiveOrigin();
+    radiusCircle = L.circle([origin.lat, origin.lng], {
       radius: Number(state.selectedRadiusKm) * 1000,
-      color: "#FF7722",
+      color: origin.mode === "site" ? "#0f172a" : "#FF7722",
       weight: 2,
       dashArray: "6 6",
-      fillColor: "#FF9E5E",
+      fillColor: origin.mode === "site" ? "#334155" : "#FF9E5E",
       fillOpacity: 0.12
     }).addTo(map);
   }
@@ -692,19 +799,21 @@
   }
 
   function getGoogleMapsWebFallbackUrl(lat, lng) {
+    const origin = getActiveOrigin();
     const params = new URLSearchParams({ api: "1", destination: `${lat},${lng}` });
-    if (state.gpsActive && state.userPos) {
-      params.set("origin", `${state.userPos.lat},${state.userPos.lng}`);
+    if (origin.mode === "site" || state.gpsActive) {
+      params.set("origin", `${origin.lat},${origin.lng}`);
     }
     return `https://www.google.com/maps/dir/?${params.toString()}`;
   }
 
   function getGoogleMapsRouteUrl(lat, lng) {
+    const origin = getActiveOrigin();
     const dest = `${lat},${lng}`;
-    const origin = state.gpsActive && state.userPos ? `${state.userPos.lat},${state.userPos.lng}` : "";
+    const originStr = origin.mode === "site" || state.gpsActive ? `${origin.lat},${origin.lng}` : "";
     if (isIosDevice()) {
-      return origin
-        ? `comgooglemaps://?saddr=${encodeURIComponent(origin)}&daddr=${encodeURIComponent(dest)}&directionsmode=driving`
+      return originStr
+        ? `comgooglemaps://?saddr=${encodeURIComponent(originStr)}&daddr=${encodeURIComponent(dest)}&directionsmode=driving`
         : `comgooglemaps://?daddr=${encodeURIComponent(dest)}&directionsmode=driving`;
     }
     if (isAndroidDevice()) {
@@ -774,12 +883,16 @@
   function applyFiltersAndRender(fitBoundsAfter = false) {
     state.selectedArea = "Semua";
     const q = state.searchQuery.trim().toLowerCase();
-    const enriched = state.sites.map((site) => ({
-      ...site,
-      distanceKm: calcDistanceKm(state.userPos.lat, state.userPos.lng, site.latitude, site.longitude)
-    }));
+    const origin = getActiveOrigin();
 
-    const filtered = enriched.filter((site) => {
+    const enriched = state.sites
+      .filter((site) => !(origin.mode === "site" && site.uid === origin.siteUid))
+      .map((site) => ({
+        ...site,
+        distanceKm: calcDistanceKm(origin.lat, origin.lng, site.latitude, site.longitude)
+      }));
+
+    let filtered = enriched.filter((site) => {
       if (!siteMatchesTenant(site, state.selectedTenant)) return false;
       if (state.selectedRadiusKm !== "all" && site.distanceKm > Number(state.selectedRadiusKm)) return false;
       if (q) {
@@ -804,14 +917,26 @@
     });
 
     filtered.sort((a, b) => a.distanceKm - b.distanceKm);
+
+    if (origin.mode === "site" && !q && state.selectedRadiusKm === "all") {
+      filtered = filtered.slice(0, 5);
+    }
+
     state.filteredSites = filtered;
 
-    if (el.resultCountText) el.resultCountText.textContent = `${filtered.length} Site Ditemukan`;
+    if (el.resultCountText) {
+      el.resultCountText.textContent =
+        origin.mode === "site" && !q && state.selectedRadiusKm === "all"
+          ? `${filtered.length} Site Terdekat`
+          : `${filtered.length} Site Ditemukan`;
+    }
     if (el.sheetSubtitle) {
       el.sheetSubtitle.textContent =
-        state.selectedRadiusKm === "all"
-          ? "Diurutkan dari lokasi terdekat Anda"
-          : `Dalam radius ${state.selectedRadiusKm} km dari Anda`;
+        origin.mode === "site"
+          ? `Terdekat dari ${origin.label}`
+          : state.selectedRadiusKm === "all"
+            ? "Diurutkan dari lokasi terdekat Anda"
+            : `Dalam radius ${state.selectedRadiusKm} km dari Anda`;
     }
 
     renderMapMarkers(filtered, fitBoundsAfter);
@@ -865,11 +990,13 @@
       return;
     }
 
+    const origin = getActiveOrigin();
     const isRadiusActive = state.selectedRadiusKm !== "all";
     const rows = state.filteredSites;
     const queryLabel = state.searchQuery.trim() ? `"${state.searchQuery.trim()}"` : "";
-    const radiusLabel = isRadiusActive ? `Radius ${state.selectedRadiusKm} km` : "Semua Radius";
-    const labelRadius = [queryLabel, radiusLabel].filter(Boolean).join(" • ");
+    const radiusLabel = isRadiusActive ? `Radius ${state.selectedRadiusKm} km` : origin.mode === "site" ? "Top 5 Terdekat" : "Semua Radius";
+    const originLabel = origin.mode === "site" ? `Acuan: ${origin.label}` : "";
+    const labelRadius = [originLabel, queryLabel, radiusLabel].filter(Boolean).join(" • ");
 
     if (!rows.length) {
       el.radiusResultsPanel.innerHTML = `
@@ -877,7 +1004,7 @@
           <span>${escapeHtml(labelRadius)} • 0 site ditemukan</span>
           <button type="button" class="radius-panel-close" id="btnCloseRadiusPanel">Tutup</button>
         </div>
-        <div class="empty-state-box">Tidak ada site dalam radius ini.</div>
+        <div class="empty-state-box">Tidak ada site dalam kriteria ini.</div>
       `;
       el.radiusResultsPanel.classList.remove("hidden");
       return;
@@ -885,7 +1012,7 @@
 
     const headHtml = `
       <div class="radius-panel-head">
-        <span>${escapeHtml(labelRadius)} • ${rows.length} site ditemukan</span>
+        <span>${escapeHtml(labelRadius)} • ${rows.length} site</span>
         <button type="button" class="radius-panel-close" id="btnCloseRadiusPanel">Tutup</button>
       </div>
     `;
@@ -911,6 +1038,7 @@
             <div class="db-row-actions">
               <button type="button" class="mini-btn-detail" data-radius-detail="${site.uid}">Detail</button>
               <button type="button" class="mini-btn-route" data-radius-focus="${site.uid}">Fokus Peta</button>
+              <button type="button" class="mini-btn-route" data-radius-origin="${site.uid}">Acuan</button>
               <a href="${getGoogleMapsWebFallbackUrl(site.latitude, site.longitude)}" data-radius-route="${site.uid}" class="mini-btn-route">Rute</a>
             </div>
           </article>
@@ -986,7 +1114,8 @@
     const site = state.filteredSites.find((s) => s.uid === siteUid) || state.sites.find((s) => s.uid === siteUid);
     if (!site) return;
 
-    const distanceKm = site.distanceKm ?? calcDistanceKm(state.userPos.lat, state.userPos.lng, site.latitude, site.longitude);
+    const origin = getActiveOrigin();
+    const distanceKm = site.distanceKm ?? calcDistanceKm(origin.lat, origin.lng, site.latitude, site.longitude);
     state.selectedSiteUid = site.uid;
     const style = getTenantStyle(site.tenant);
 
@@ -1007,6 +1136,10 @@
       el.pinCardRouteBtn.href = getGoogleMapsWebFallbackUrl(site.latitude, site.longitude);
     }
     if (el.pinCardDetailBtn) el.pinCardDetailBtn.dataset.siteUid = site.uid;
+    if (el.pinCardOriginBtn) {
+      el.pinCardOriginBtn.dataset.siteUid = site.uid;
+      el.pinCardOriginBtn.textContent = origin.mode === "site" && origin.siteUid === site.uid ? "Acuan Aktif" : "Jadikan Acuan";
+    }
 
     el.pinSummaryCard?.classList.remove("hidden");
     if (panMap) map.flyTo([site.latitude, site.longitude], 15, { duration: 0.55 });
@@ -1022,7 +1155,8 @@
     }
     state.selectedSiteUid = site.uid;
 
-    const distanceKm = calcDistanceKm(state.userPos.lat, state.userPos.lng, site.latitude, site.longitude);
+    const origin = getActiveOrigin();
+    const distanceKm = calcDistanceKm(origin.lat, origin.lng, site.latitude, site.longitude);
     const style = getTenantStyle(site.tenant);
     const webRouteUrl = getGoogleMapsWebFallbackUrl(site.latitude, site.longitude);
 
@@ -1047,7 +1181,9 @@
     if (el.detailSiteName) el.detailSiteName.textContent = site.siteName;
     if (el.detailSiteId) el.detailSiteId.textContent = site.siteId;
     if (el.detailProtelindoId) el.detailProtelindoId.textContent = site.protelindoSiteId;
-    if (el.detailDistance) el.detailDistance.textContent = `${formatDistance(distanceKm)} dari posisi Anda`;
+    if (el.detailDistance) {
+      el.detailDistance.textContent = `${formatDistance(distanceKm)} dari ${origin.mode === "site" ? origin.label : "posisi Anda"}`;
+    }
 
     [el.detailTopRouteBtn, el.detailGmapsBtn].forEach((btn) => {
       if (!btn) return;
@@ -1301,6 +1437,8 @@
       btn.addEventListener("click", () => switchTab(btn.dataset.tab));
     });
 
+    el.btnResetOrigin?.addEventListener("click", resetOriginToGps);
+
     el.resultCounterBadge?.addEventListener("click", () => {
       if (!state.filteredSites.length) {
         showToast("Tidak ada site untuk ditampilkan");
@@ -1333,6 +1471,7 @@
       state.dbPage = 1;
       await loadSitesData();
       renderFilterChips();
+      updateOriginBannerUI();
       applyFiltersAndRender(false);
       renderDatabaseView();
       renderRadiusResultsPanel(false);
@@ -1367,6 +1506,12 @@
       if (mapBtn) {
         switchTab("beranda");
         selectSite(mapBtn.dataset.dbMap, true);
+        return;
+      }
+      const originBtn = e.target.closest("[data-db-origin]");
+      if (originBtn) {
+        switchTab("beranda");
+        setSiteAsOrigin(originBtn.dataset.dbOrigin);
       }
     });
 
@@ -1460,6 +1605,12 @@
         return;
       }
 
+      const originBtn = e.target.closest("[data-radius-origin]");
+      if (originBtn) {
+        setSiteAsOrigin(originBtn.dataset.radiusOrigin);
+        return;
+      }
+
       const routeLink = e.target.closest("[data-radius-route]");
       if (routeLink) {
         const site = state.sites.find((s) => s.uid === routeLink.dataset.radiusRoute);
@@ -1483,7 +1634,12 @@
       if (opt) setMapLayer(opt.dataset.layer);
     });
 
-    el.btnLocateMe?.addEventListener("click", () => detectUserLocation(false));
+    el.btnLocateMe?.addEventListener("click", () => {
+      state.originMode = "gps";
+      state.anchorSiteUid = null;
+      updateOriginBannerUI();
+      detectUserLocation(false);
+    });
     el.gpsStatusPill?.addEventListener("click", () => detectUserLocation(false));
 
     el.btnClosePinCard?.addEventListener("click", () => {
@@ -1505,6 +1661,11 @@
       if (el.pinCardDetailBtn.dataset.siteUid) {
         openDetailPage(el.pinCardDetailBtn.dataset.siteUid, { preserveInlineState: false });
       }
+    });
+
+    el.pinCardOriginBtn?.addEventListener("click", () => {
+      const uid = el.pinCardOriginBtn.dataset.siteUid;
+      if (uid) setSiteAsOrigin(uid);
     });
 
     [el.detailTopRouteBtn, el.detailGmapsBtn].forEach((btn) => {
