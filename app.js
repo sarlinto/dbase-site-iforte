@@ -530,9 +530,9 @@
       const coords = route.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
 
       routeLayer = L.polyline(coords, {
-        color: "#2563eb",
+        color: "#0284c7",
         weight: 5,
-        opacity: 0.9,
+        opacity: 0.92,
         lineJoin: "round",
         lineCap: "round"
       }).addTo(map);
@@ -549,7 +549,7 @@
           [startLat, startLng],
           [destLat, destLng]
         ],
-        { color: "#ff7722", weight: 4, dashArray: "6 8" }
+        { color: "#0284c7", weight: 4, dashArray: "6 8" }
       ).addTo(map);
       map.fitBounds(routeLayer.getBounds(), { padding: [54, 145], maxZoom: 16 });
       showToast("Jalur jalan raya belum tersedia, menampilkan garis lurus");
@@ -768,11 +768,11 @@
     const origin = getActiveOrigin();
     radiusCircle = L.circle([origin.lat, origin.lng], {
       radius: Number(state.selectedRadiusKm) * 1000,
-      color: origin.mode === "site" ? "#0f172a" : "#FF7722",
+      color: origin.mode === "site" ? "#0c2340" : "#0284c7",
       weight: 2,
       dashArray: "6 6",
-      fillColor: origin.mode === "site" ? "#334155" : "#FF9E5E",
-      fillOpacity: 0.12
+      fillColor: origin.mode === "site" ? "#0ea5e9" : "#38bdf8",
+      fillOpacity: 0.14
     }).addTo(map);
   }
 
@@ -852,7 +852,7 @@
     const baseFilters = Array.isArray(window.TENANT_FILTERS)
       ? window.TENANT_FILTERS
       : [
-          { id: "Semua", label: "Semua Tenant", color: "#FF7722" },
+          { id: "Semua", label: "Semua Tenant", color: "#0ea5e9" },
           { id: "TSEL", label: "TSEL", color: "#E11D48" },
           { id: "XL", label: "XL", color: "#10B981" },
           { id: "IOH", label: "IOH", color: "#F59E0B" },
@@ -965,8 +965,8 @@
       const icon = L.divIcon({
         className: "custom-site-pin",
         html: `<div class="pin-bubble ${style.pinClass}"><span class="pin-bubble-inner">${style.short}</span></div>`,
-        iconSize: [28, 28],
-        iconAnchor: [14, 28]
+        iconSize: [29, 29],
+        iconAnchor: [14, 29]
       });
 
       const marker = L.marker([site.latitude, site.longitude], { icon });
@@ -1080,7 +1080,7 @@
     const headerHtml = `
       <div class="search-suggestions-header">
         <span>${matches.length} site ditemukan — ketuk untuk pilih</span>
-        <button type="button" id="btnCloseSuggestions" style="border:0;background:none;color:#e6600d;font-weight:700;cursor:pointer;">Tutup</button>
+        <button type="button" id="btnCloseSuggestions" style="border:0;background:none;color:#0284c7;font-weight:800;cursor:pointer;">Tutup</button>
       </div>
     `;
 
