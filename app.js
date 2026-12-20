@@ -8,7 +8,7 @@
   const STORAGE_PATROL_OVERRIDES_KEY = "iforte_patrol_overrides_v1";
 
   const SHEET_SITES_URL =
-    "https://script.google.com/macros/s/AKfycbyrDeSRz_k4YzUS2-zG2NCTe2EYqwFaxV27JHHHia15g_c2rwU4tyoRdSFyIORmnuvObA/exec?action=sites";
+    "https://script.google.com/macros/s/AKfycbyxat3p7Dm6a0tPHVZIYTdd_ZdOQ2be7D95Cfl_KZXO7fr3MFqzt_8X2Ar8OQogQ-dbuA/exec?action=sites";
 
   const state = {
     activeTab: "beranda",
@@ -279,6 +279,7 @@
         action: "update_site_contact",
         site_id: site.siteId,
         prt_id: site.protelindoSiteId,
+        site_name: site.siteName,
         timPatrol
       })
     });
@@ -530,9 +531,9 @@
       const coords = route.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
 
       routeLayer = L.polyline(coords, {
-        color: "#0284c7",
+        color: "#2563eb",
         weight: 5,
-        opacity: 0.92,
+        opacity: 0.9,
         lineJoin: "round",
         lineCap: "round"
       }).addTo(map);
@@ -549,7 +550,7 @@
           [startLat, startLng],
           [destLat, destLng]
         ],
-        { color: "#0284c7", weight: 4, dashArray: "6 8" }
+        { color: "#ff7722", weight: 4, dashArray: "6 8" }
       ).addTo(map);
       map.fitBounds(routeLayer.getBounds(), { padding: [54, 145], maxZoom: 16 });
       showToast("Jalur jalan raya belum tersedia, menampilkan garis lurus");
@@ -768,11 +769,11 @@
     const origin = getActiveOrigin();
     radiusCircle = L.circle([origin.lat, origin.lng], {
       radius: Number(state.selectedRadiusKm) * 1000,
-      color: origin.mode === "site" ? "#0c2340" : "#0284c7",
+      color: origin.mode === "site" ? "#0f172a" : "#FF7722",
       weight: 2,
       dashArray: "6 6",
-      fillColor: origin.mode === "site" ? "#0ea5e9" : "#38bdf8",
-      fillOpacity: 0.14
+      fillColor: origin.mode === "site" ? "#334155" : "#FF9E5E",
+      fillOpacity: 0.12
     }).addTo(map);
   }
 
@@ -852,7 +853,7 @@
     const baseFilters = Array.isArray(window.TENANT_FILTERS)
       ? window.TENANT_FILTERS
       : [
-          { id: "Semua", label: "Semua Tenant", color: "#0ea5e9" },
+          { id: "Semua", label: "Semua Tenant", color: "#FF7722" },
           { id: "TSEL", label: "TSEL", color: "#E11D48" },
           { id: "XL", label: "XL", color: "#10B981" },
           { id: "IOH", label: "IOH", color: "#F59E0B" },
@@ -965,8 +966,8 @@
       const icon = L.divIcon({
         className: "custom-site-pin",
         html: `<div class="pin-bubble ${style.pinClass}"><span class="pin-bubble-inner">${style.short}</span></div>`,
-        iconSize: [29, 29],
-        iconAnchor: [14, 29]
+        iconSize: [28, 28],
+        iconAnchor: [14, 28]
       });
 
       const marker = L.marker([site.latitude, site.longitude], { icon });
@@ -1080,7 +1081,7 @@
     const headerHtml = `
       <div class="search-suggestions-header">
         <span>${matches.length} site ditemukan — ketuk untuk pilih</span>
-        <button type="button" id="btnCloseSuggestions" style="border:0;background:none;color:#0284c7;font-weight:800;cursor:pointer;">Tutup</button>
+        <button type="button" id="btnCloseSuggestions" style="border:0;background:none;color:#e6600d;font-weight:700;cursor:pointer;">Tutup</button>
       </div>
     `;
 
@@ -1322,16 +1323,21 @@
   }
 
   function updateDriveStatusUI() {
-    const isRealConnected = Boolean(state.googleAccessToken);
-    el.driveStatusDot?.classList.toggle("connected", isRealConnected);
+    const hasWebhook = Boolean(getSheetActionUrl());
+    const isConnected = Boolean(state.googleAccessToken) || hasWebhook;
+    el.driveStatusDot?.classList.toggle("connected", isConnected);
     if (el.driveTargetHint) {
       el.driveTargetHint.textContent = `Folder terdaftar: "${state.driveConfig.folderName}"${
-        isRealConnected ? " (Google Drive Terhubung)" : " (Auto-Sync Siap)"
+        state.googleAccessToken
+          ? " (OAuth Drive Terhubung)"
+          : hasWebhook
+            ? " (Upload via Apps Script Web App)"
+            : " (Lokal saja)"
       }`;
     }
     if (el.detailDrivePill) {
       el.detailDrivePill.innerHTML = `<span class="sync-dot"></span> ${
-        isRealConnected ? "Drive Terhubung" : "Google Drive Siap"
+        state.googleAccessToken ? "Drive Terhubung" : hasWebhook ? "Web App Drive Siap" : "Lokal"
       }`;
     }
   }
@@ -1351,29 +1357,116 @@
     }
 
     el.photoGalleryGrid.innerHTML = allPhotos
-      .map(
-        (p, idx) => `
-        <div class="photo-card" data-photo-idx="${idx}">
-          <img src="${p.url}" alt="${escapeHtml(p.category)}" loading="lazy" />
-          <div class="photo-card-meta">
-            <span class="photo-card-cat">${escapeHtml(p.category)}</span>
-            <span class="photo-card-drive">☁️ ${escapeHtml(p.driveStatus)} • ${escapeHtml(p.timestamp)}</span>
+      .map((p, idx) => {
+        const imgSrc = p.thumbUrl || p.url || "";
+        return `
+          <div class="photo-card" data-photo-idx="${idx}">
+            <img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(p.category)}" loading="lazy" />
+            <div class="photo-card-meta">
+              <span class="photo-card-cat">${escapeHtml(p.category)}</span>
+              <span class="photo-card-drive">${p.uploaded ? "☁️" : "⚠️"} ${escapeHtml(p.driveStatus)} • ${escapeHtml(p.timestamp)}</span>
+              ${
+                p.driveUrl
+                  ? `<a href="${escapeHtml(p.driveUrl)}" target="_blank" rel="noopener noreferrer" class="photo-drive-link" onclick="event.stopPropagation()">Buka di Drive ↗</a>`
+                  : ""
+              }
+            </div>
           </div>
-        </div>
-      `
-      )
+        `;
+      })
       .join("");
 
     el.photoGalleryGrid.querySelectorAll(".photo-card").forEach((card, idx) => {
       card.addEventListener("click", () => {
         const photo = allPhotos[idx];
-        if (el.lightboxImg) el.lightboxImg.src = photo.url;
+        const previewSrc = photo.thumbUrl || photo.url || "";
+        if (el.lightboxImg) el.lightboxImg.src = previewSrc;
         if (el.lightboxCaption) {
-          el.lightboxCaption.textContent = `${site.siteName} • ${photo.category} (${photo.driveStatus})`;
+          const folderNote = photo.subFolderName ? ` • Folder: ${photo.subFolderName}` : "";
+          const linkNote = photo.driveUrl ? ` • ${photo.driveUrl}` : "";
+          el.lightboxCaption.textContent = `${site.siteName} • ${photo.category} (${photo.driveStatus})${folderNote}${linkNote}`;
         }
         el.photoLightbox?.classList.remove("hidden");
       });
     });
+  }
+
+  function compressImageToDataUrl(file, maxWidth = 1280, quality = 0.8) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = reject;
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => resolve(String(reader.result || ""));
+        img.onload = () => {
+          const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          const ctx = canvas.getContext("2d");
+          if (!ctx) return resolve(String(reader.result || ""));
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL("image/jpeg", quality));
+        };
+        img.src = String(reader.result || "");
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function uploadPhotoViaAppsScript(site, category, dataUrl) {
+    const endpoint = getSheetActionUrl();
+    if (!endpoint) throw new Error("URL Apps Script kosong");
+
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify({
+        action: "upload_site_photo",
+        siteUid: site.uid,
+        siteId: site.siteId,
+        prtId: site.protelindoSiteId,
+        siteName: site.siteName,
+        category,
+        mimeType: "image/jpeg",
+        base64: dataUrl,
+        folderId: (state.driveConfig?.folderId || "").trim(),
+        folderName: (state.driveConfig?.folderName || "iForte_Site_Photos_Jabodetabek").trim()
+      })
+    });
+
+    const rawText = await response.text();
+    if (!response.ok) throw new Error(`HTTP ${response.status}: ${rawText.slice(0, 120)}`);
+
+    let result;
+    try {
+      result = JSON.parse(rawText);
+    } catch {
+      throw new Error(`Respons Apps Script bukan JSON: ${rawText.slice(0, 120)}`);
+    }
+
+    if (!result || result.ok !== true) {
+      throw new Error(result?.error || "Upload ke Apps Script gagal");
+    }
+    return result;
+  }
+
+  async function uploadFileToGoogleDrive(file, fileName) {
+    const metadata = { name: fileName, mimeType: file.type || "image/jpeg" };
+    if (state.driveConfig.folderId) metadata.parents = [state.driveConfig.folderId.trim()];
+    const form = new FormData();
+    form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
+    form.append("file", file);
+    const res = await fetch(
+      "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink",
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${state.googleAccessToken}` },
+        body: form
+      }
+    );
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
   }
 
   async function handlePhotoUpload(file) {
@@ -1382,54 +1475,63 @@
     if (!site) return;
 
     const category = el.photoCategorySelect?.value || "Kondisi Tower";
-    showToast("Memproses & menyimpan foto ke Google Drive...");
-    const dataUrl = await readFileAsDataUrl(file);
-    let driveStatus = `Tersimpan di Drive (${state.driveConfig.folderName})`;
+    showToast("Mengompres & mengunggah foto ke Google Drive...");
 
-    if (state.googleAccessToken) {
-      try {
-        await uploadFileToGoogleDrive(file, `${site.uid}_${category}_${Date.now()}.jpg`);
-        driveStatus = "Terunggah ke Google Drive";
-      } catch {
-        driveStatus = "Tersimpan Lokal (Antre Drive)";
+    const dataUrl = await compressImageToDataUrl(file, 1280, 0.8);
+    let driveStatus = "Gagal Upload Drive (Lokal)";
+    let driveUrl = "";
+    let thumbUrl = "";
+    let driveFileId = "";
+    let subFolderName = "";
+    let uploaded = false;
+
+    try {
+      const result = await uploadPhotoViaAppsScript(site, category, dataUrl);
+      driveStatus = `Drive (${result.folderName || state.driveConfig.folderName})`;
+      driveUrl = result.viewUrl || "";
+      thumbUrl = result.thumbUrl || "";
+      driveFileId = result.fileId || "";
+      subFolderName = result.subFolderName || "";
+      uploaded = true;
+    } catch (err) {
+      console.warn("Upload via Apps Script gagal, mencoba OAuth jika ada:", err);
+      if (state.googleAccessToken) {
+        try {
+          const oauthRes = await uploadFileToGoogleDrive(file, `${site.siteId}_${category}_${Date.now()}.jpg`);
+          driveStatus = "Drive (OAuth)";
+          driveUrl = oauthRes.webViewLink || "";
+          driveFileId = oauthRes.id || "";
+          uploaded = true;
+        } catch (oauthErr) {
+          console.warn("Upload OAuth juga gagal:", oauthErr);
+          driveStatus = `Gagal Drive (${err.message || "Error"})`;
+        }
+      } else {
+        driveStatus = `Gagal Drive (${err.message || "Cek Deploy/CORS"})`;
       }
     }
 
     if (!state.savedPhotos[site.uid]) state.savedPhotos[site.uid] = [];
     state.savedPhotos[site.uid].unshift({
-      url: dataUrl,
+      url: uploaded ? (thumbUrl || dataUrl) : dataUrl,
+      thumbUrl: thumbUrl || "",
       category,
+      uploaded,
       driveStatus,
+      driveUrl,
+      driveFileId,
+      subFolderName,
       timestamp: new Date().toLocaleDateString("id-ID", { day: "2-digit", month: "short", year: "numeric" })
     });
 
     persistSavedPhotos();
     renderPhotoGallery(site);
-    showToast(`Foto "${category}" berhasil disimpan ke Google Drive!`);
-  }
 
-  function readFileAsDataUrl(file) {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result);
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
-    });
-  }
-
-  async function uploadFileToGoogleDrive(file, fileName) {
-    const metadata = { name: fileName, mimeType: file.type || "image/jpeg" };
-    if (state.driveConfig.folderId) metadata.parents = [state.driveConfig.folderId];
-    const form = new FormData();
-    form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
-    form.append("file", file);
-    const res = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${state.googleAccessToken}` },
-      body: form
-    });
-    if (!res.ok) throw new Error("Upload gagal");
-    return res.json();
+    showToast(
+      uploaded
+        ? `Foto "${category}" tersimpan di Google Drive!`
+        : `Foto "${category}" gagal masuk Drive — cek Console/Executions.`
+    );
   }
 
   function bindEvents() {
@@ -1747,13 +1849,24 @@
     });
 
     el.btnConnectGoogleAuth?.addEventListener("click", () => {
-      const clientId = el.driveClientIdInput?.value.trim();
+      const folderName = el.driveFolderNameInput?.value.trim() || "iForte_Site_Photos_Jabodetabek";
+      const folderId = el.driveFolderIdInput?.value.trim() || "";
+      const clientId = el.driveClientIdInput?.value.trim() || "";
+
+      state.driveConfig = { folderName, folderId, clientId };
+      localStorage.setItem(STORAGE_DRIVE_KEY, JSON.stringify(state.driveConfig));
+
       if (!clientId) return showToast("Masukkan Google OAuth Client ID terlebih dahulu");
       if (!window.google?.accounts?.oauth2) return showToast("Google Identity Services belum termuat");
+
       const tokenClient = window.google.accounts.oauth2.initTokenClient({
         client_id: clientId,
         scope: "https://www.googleapis.com/auth/drive.file",
         callback: (resp) => {
+          if (resp.error) {
+            showToast(`Gagal hubungkan Drive: ${resp.error}`);
+            return;
+          }
           if (resp.access_token) {
             state.googleAccessToken = resp.access_token;
             updateDriveStatusUI();
