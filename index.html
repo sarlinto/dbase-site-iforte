@@ -498,7 +498,7 @@
 
             <div class="detail-card">
               <div class="detail-card-head">
-                <span class="section-icon">📡</span>
+                <span class="section-icon">📋</span>
                 <h3>Informasi Teknis &amp; Lokasi</h3>
               </div>
               <div class="tech-grid" id="detailTechGrid"></div>
@@ -509,6 +509,7 @@
                 <span class="section-icon">🔑</span>
                 <h3>Akses &amp; Kontak Lapangan</h3>
               </div>
+              <input type="file" id="baDismantleFileInput" accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.jpg,.jpeg,.png,.webp" class="hidden" />
               <div class="access-info-list" id="detailAccessList"></div>
               <div class="contact-action-row" id="detailContactActions"></div>
             </div>
@@ -516,7 +517,7 @@
             <div class="detail-card">
               <div class="detail-card-head space-between">
                 <div class="head-left">
-                  <span class="section-icon">📸</span>
+                  <span class="section-icon">📷</span>
                   <h3>Galeri Foto Site</h3>
                 </div>
                 <span class="drive-sync-pill" id="detailDrivePill">
@@ -531,9 +532,9 @@
                   <select id="photoCategorySelect" class="photo-cat-select" aria-label="Kategori Foto">
                     <option value="Kondisi Tower">Kondisi Tower</option>
                     <option value="Padlock & Gerbang">Padlock &amp; Gerbang</option>
-                    <option value="Shelter / Perangkat">Shelter / Perangkat</option>
-                    <option value="Akses Jalan">Akses Jalan</option>
-                    <option value="Perkuatan">Perkuatan</option>
+                    <option value="Foto Panel Rectifier">Foto Panel Rectifier</option>
+                    <option value="Foto Panel BTS">Foto Panel BTS</option>
+                    <option value="Foto Pondasi">Foto Pondasi</option>
                   </select>
                   <button type="button" class="btn-upload-photo" id="btnAddPhoto">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
@@ -569,12 +570,12 @@
               <label for="driveFolderIdInput">Google Drive Folder ID (Opsional)</label>
               <input type="text" id="driveFolderIdInput" placeholder="Contoh: 1A2B3C4D5E6F7G8H9I0J" />
             </div>
-            <div class="form-group">
+            <div class="form-group hidden" aria-hidden="true">
               <label for="driveClientIdInput">Google OAuth Client ID (Opsional untuk Upload Langsung)</label>
               <input type="text" id="driveClientIdInput" placeholder="xxxx.apps.googleusercontent.com" />
             </div>
             <div class="modal-actions">
-              <button type="button" class="btn-secondary" id="btnConnectGoogleAuth">Hubungkan Akun Google</button>
+              <button type="button" class="btn-secondary hidden" id="btnConnectGoogleAuth" aria-hidden="true">Hubungkan Akun Google</button>
               <button type="button" class="btn-primary-orange" id="btnSaveDriveConfig">Simpan Pengaturan</button>
             </div>
           </div>
@@ -585,6 +586,36 @@
           <button type="button" class="lightbox-close" id="btnCloseLightbox">&times;</button>
           <img src="" alt="Preview Foto Site" id="lightboxImg" />
           <div class="lightbox-caption" id="lightboxCaption"></div>
+        </div>
+
+        <!-- BA Dismantle Preview Modal -->
+        <div class="modal-backdrop hidden" id="baPreviewModal" aria-hidden="true">
+          <div class="modal-sheet ba-preview-sheet">
+            <div class="modal-head">
+              <h3 id="baPreviewTitle">Preview BA Dismantle Perangkat</h3>
+              <button type="button" class="modal-close" id="btnCloseBaPreview">&times;</button>
+            </div>
+            <div class="ba-preview-body" id="baPreviewBody"></div>
+            <div class="modal-actions">
+              <button type="button" class="btn-secondary" id="btnBaPreviewClose">Tutup</button>
+              <a href="#" target="_blank" rel="noopener noreferrer" class="btn-primary-orange ba-preview-external" id="btnBaPreviewExternal">Buka di Tab Baru</a>
+            </div>
+          </div>
+        </div>
+
+        <!-- Yes/No Confirmation Modal -->
+        <div class="modal-backdrop hidden" id="confirmModal" aria-hidden="true">
+          <div class="modal-sheet confirm-sheet">
+            <div class="modal-head">
+              <h3 id="confirmTitle">Konfirmasi</h3>
+              <button type="button" class="modal-close" id="btnCloseConfirm">&times;</button>
+            </div>
+            <p class="modal-desc" id="confirmMessage">Apakah Anda yakin?</p>
+            <div class="modal-actions">
+              <button type="button" class="btn-secondary" id="btnConfirmNo">No</button>
+              <button type="button" class="btn-primary-orange" id="btnConfirmYes">Yes</button>
+            </div>
+          </div>
         </div>
 
         <!-- Toast Notification -->
@@ -598,7 +629,6 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
-  <script src="data.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
