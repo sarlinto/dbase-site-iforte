@@ -6,9 +6,10 @@
   const STORAGE_DRIVE_KEY = "iforte_drive_config_v1";
   const STORAGE_SITES_CACHE_KEY = "iforte_siteapk_cache_v1";
   const STORAGE_PATROL_OVERRIDES_KEY = "iforte_patrol_overrides_v1";
+  const STORAGE_ACCESS_KEY = "iforte_access_key_v1";
 
   const SHEET_SITES_URL =
-    "https://script.google.com/macros/s/AKfycbyxat3p7Dm6a0tPHVZIYTdd_ZdOQ2be7D95Cfl_KZXO7fr3MFqzt_8X2Ar8OQogQ-dbuA/exec?action=sites";
+    "https://script.google.com/macros/s/AKfycbyZ_2ZClNMmCBj7A19xK9V9dM0ZMqI7C6Vtz_xJZSzNx9PuIVXefockKrFbR8CJNVWSjw/exec";
 
   const state = {
     activeTab: "beranda",
@@ -20,6 +21,7 @@
     selectedRadiusKm: "all",
     radiusPanelOpen: false,
     editingPatrolInline: false,
+    editingFieldKey: null,
     mapMode: "standard",
     originMode: "gps",
     anchorSiteUid: null,
@@ -32,8 +34,7 @@
     syncSource: "fallback",
     savedPhotos: loadSavedPhotos(),
     patrolOverrides: loadPatrolOverrides(),
-    driveConfig: loadDriveConfig(),
-    googleAccessToken: null
+    driveConfig: loadDriveConfig()
   };
 
   let map;
@@ -115,6 +116,7 @@
     detailTechGrid: document.getElementById("detailTechGrid"),
     detailAccessList: document.getElementById("detailAccessList"),
     detailContactActions: document.getElementById("detailContactActions"),
+    baDismantleFileInput: document.getElementById("baDismantleFileInput"),
 
     detailDrivePill: document.getElementById("detailDrivePill"),
     photoFileInput: document.getElementById("photoFileInput"),
@@ -127,8 +129,6 @@
     btnCloseDriveModal: document.getElementById("btnCloseDriveModal"),
     driveFolderNameInput: document.getElementById("driveFolderNameInput"),
     driveFolderIdInput: document.getElementById("driveFolderIdInput"),
-    driveClientIdInput: document.getElementById("driveClientIdInput"),
-    btnConnectGoogleAuth: document.getElementById("btnConnectGoogleAuth"),
     btnSaveDriveConfig: document.getElementById("btnSaveDriveConfig"),
 
     photoLightbox: document.getElementById("photoLightbox"),
@@ -177,6 +177,7 @@
     if (cleaned.includes("TSEL") || cleaned.includes("TELKOMSEL")) return "TSEL";
     if (cleaned.includes("XL")) return "XL";
     if (cleaned.includes("IOH") || cleaned.includes("INDOSAT")) return "IOH";
+    if (cleaned.includes("SURGE")) return "SURGE";
     if (cleaned.includes("NAKED")) return "Naked Tower";
     const list = parseTenantList(cleaned);
     return list[0] || cleaned;
@@ -234,6 +235,7 @@
       totalHeight: cleanText(row.total_height ?? row.totalHeight, "-"),
       statusPerkuatan: cleanText(row.status_perkuatan ?? row.statusPerkuatan, "-"),
       siteType: cleanText(row.site_type ?? row.siteType, "-"),
+      baDismantleUrl: cleanText(row.ba_dismantle ?? row.baDismantle ?? row.baDismantleUrl, ""),
       jamAkses: cleanText(row.jamAkses ?? row.jam_akses, "08:00 - 17:00 WIB"),
       jenisKunci: cleanText(row.jenisKunci ?? row.jenis_kunci, row.kode_padlock || "-"),
       picLokal: cleanText(row.picLokal ?? row.pic_lokal, row.pic_area || "-"),
@@ -264,106 +266,137 @@
     const key = getPatrolOverrideKey(site);
     const saved = state.patrolOverrides[key] ?? state.patrolOverrides[site.uid];
     if (saved == null) return site;
-    return { ...site, timPatrol: saved };
+    if (typeof saved === "string") {
+      return { ...site, timPatrol: saved };
+    }
+    return {
+      ...site,
+      timPatrol: saved.timPatrol ?? site.timPatrol,
+      nameTenant: saved.nameTenant ?? site.nameTenant,
+      tenantRaw: saved.tenantRaw ?? site.tenantRaw,
+      tenantList: Array.isArray(saved.tenantList) ? saved.tenantList : site.tenantList,
+      tenant: saved.tenant ?? site.tenant,
+      planPm: saved.planPm ?? site.planPm,
+      baDismantleUrl: saved.baDismantleUrl ?? site.baDismantleUrl
+    };
   }
+  async function syncPatrolToSheet(site, updates) {
+    const payload =
+      typeof updates === "string"
+        ? { timPatrol: updates }
+        : { ...(updates || {}) };
 
-  function getSheetActionUrl() {
-    return SHEET_SITES_URL.replace(/([?&])action=sites(&|$)/, (_, p1, p2) => (p2 ? p1 : "")).replace(/[?&]$/, "");
-  }
-
-  async function syncPatrolToSheet(site, timPatrol) {
     const res = await fetch(getSheetActionUrl(), {
       method: "POST",
       headers: { "Content-Type": "text/plain;charset=utf-8" },
       body: JSON.stringify({
+        key: getAccessKey(),
         action: "update_site_contact",
         site_id: site.siteId,
         prt_id: site.protelindoSiteId,
         site_name: site.siteName,
-        timPatrol
+        ...payload
       })
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
+    const text = await res.text();
+    if (!res.ok) throw new Error(`HTTP ${res.status}: ${text.slice(0, 120)}`);
+    const data = JSON.parse(text);
     if (!data || data.ok !== true) throw new Error(data?.error || "Gagal update sheet siteapk");
     return data;
   }
 
-  async function commitPatrolInlineEdit(newValue) {
+  async function commitInlineFieldEdit(fieldKey, newValue) {
     const site = state.sites.find((s) => s.uid === state.selectedSiteUid);
     if (!site) return;
 
-    const timPatrol = cleanText(newValue, "-");
+    const cleanVal = cleanText(newValue, "-");
     const key = getPatrolOverrideKey(site);
+    const prevRaw = state.patrolOverrides[key] ?? state.patrolOverrides[site.uid];
+    const prevObj = typeof prevRaw === "string" ? { timPatrol: prevRaw } : { ...(prevRaw || {}) };
+
+    const patch = {};
+    const sitePatch = {};
+    const sheetPayload = {};
+    let label = "Data";
+
+    if (fieldKey === "timPatrol") {
+      patch.timPatrol = cleanVal;
+      sitePatch.timPatrol = cleanVal;
+      sheetPayload.timPatrol = cleanVal;
+      label = "Tim Patrol";
+    } else if (fieldKey === "nameTenant") {
+      patch.nameTenant = cleanVal;
+      sitePatch.nameTenant = cleanVal;
+      sheetPayload.nama_tenant = cleanVal;
+      sheetPayload.nameTenant = cleanVal;
+      label = "Name Tenant";
+    } else if (fieldKey === "tenant") {
+      const tenantList = parseTenantList(cleanVal);
+      const normalizedTenant = normalizeTenantFilterKey(cleanVal);
+      patch.tenantRaw = cleanVal;
+      patch.tenantList = tenantList;
+      patch.tenant = normalizedTenant;
+      sitePatch.tenantRaw = cleanVal;
+      sitePatch.tenantList = tenantList;
+      sitePatch.tenant = normalizedTenant;
+      sheetPayload.tenant = cleanVal;
+      label = "Tenant";
+    } else if (fieldKey === "planPm") {
+      patch.planPm = cleanVal;
+      sitePatch.planPm = cleanVal;
+      sheetPayload.plan_pm = cleanVal;
+      sheetPayload.planPm = cleanVal;
+      label = "Plan PM";
+    } else {
+      return;
+    }
 
     state.editingPatrolInline = false;
-    state.patrolOverrides[key] = timPatrol;
+    state.editingFieldKey = null;
+    state.patrolOverrides[key] = { ...prevObj, ...patch };
     persistPatrolOverrides();
 
     const idx = state.sites.findIndex((s) => s.uid === site.uid);
-    if (idx !== -1) state.sites[idx] = { ...state.sites[idx], timPatrol };
+    if (idx !== -1) state.sites[idx] = { ...state.sites[idx], ...sitePatch };
 
     let synced = false;
     try {
-      await syncPatrolToSheet(site, timPatrol);
+      await syncPatrolToSheet(site, sheetPayload);
       synced = true;
     } catch (err) {
-      console.warn("Gagal sinkron tim patroli ke sheet siteapk:", err);
+      console.warn(`Gagal sinkron ${label} ke sheet siteapk:`, err);
     }
 
-    openDetailPage(site.uid, { preserveInlineState: false });
-    showToast(synced ? "Tim Patroli sinkron ke sheet siteapk" : "Tim Patroli tersimpan lokal");
-  }
-
-  function loadCachedSites() {
-    try {
-      const raw = localStorage.getItem(STORAGE_SITES_CACHE_KEY);
-      if (!raw) return null;
-      const parsed = JSON.parse(raw);
-      if (!Array.isArray(parsed.data) || !parsed.data.length) return null;
-      return parsed;
-    } catch {
-      return null;
-    }
-  }
-
-  async function fetchSitesFromSheet() {
-    const res = await fetch(SHEET_SITES_URL, { cache: "no-store" });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const json = await res.json();
-    const rows = Array.isArray(json) ? json : Array.isArray(json.data) ? json.data : [];
-    const mapped = rows.map(mapSheetRowToSite).filter((s) => s.latitude !== null && s.longitude !== null);
-    const updatedAt = json.updatedAt || new Date().toISOString();
-    try {
-      localStorage.setItem(STORAGE_SITES_CACHE_KEY, JSON.stringify({ updatedAt, data: mapped }));
-    } catch (_) {}
-    return { sites: mapped, updatedAt };
-  }
-
-  async function loadSitesData() {
-    const fallback = Array.isArray(window.SITE_DATABASE) ? window.SITE_DATABASE.map(mapSheetRowToSite) : [];
-    state.sites = fallback;
-    state.syncSource = "fallback";
-
-    const cached = loadCachedSites();
-    if (cached) {
-      state.sites = cached.data;
-      state.lastSync = cached.updatedAt || null;
-      state.syncSource = "cache";
+    if (fieldKey === "tenant") {
+      renderFilterChips();
+      applyFiltersAndRender(false);
+      if (state.activeTab === "database") renderDatabaseView();
     }
 
+    openDetailPage(site.uid, { preserveInlineState: false, resetScroll: false });
+    showToast(synced ? `${label} sinkron ke sheet siteapk` : `${label} tersimpan lokal`);
+  }
+
+  async function commitPatrolInlineEdit(newValue) {
+    return commitInlineFieldEdit("timPatrol", newValue);
+  }
+
+  function getSheetActionUrl() {
+    return String(SHEET_SITES_URL || "").trim();
+  }
+
+  function getAccessKey() {
     try {
-      const fresh = await fetchSitesFromSheet();
-      if (fresh.sites.length > 0) {
-        state.sites = fresh.sites;
-        state.lastSync = fresh.updatedAt;
-        state.syncSource = "sheet";
+      const fromQuery = new URLSearchParams(window.location.search).get("key");
+      if (fromQuery) {
+        localStorage.setItem(STORAGE_ACCESS_KEY, fromQuery.trim());
+        return fromQuery.trim();
       }
-    } catch (err) {
-      console.warn("Gagal memuat sheet siteapk, memakai cache/fallback:", err);
-    }
-
-    state.sites = state.sites.map(applyPatrolOverrideToSite);
+      const saved = String(localStorage.getItem(STORAGE_ACCESS_KEY) || "").trim();
+      if (saved) return saved;
+      if (window.APP_ACCESS_KEY) return String(window.APP_ACCESS_KEY).trim();
+    } catch (_) {}
+    return "";
   }
 
   function getActiveOrigin() {
@@ -372,26 +405,103 @@
       if (anchor && anchor.latitude !== null && anchor.longitude !== null) {
         return {
           mode: "site",
+          siteUid: anchor.uid,
           lat: anchor.latitude,
           lng: anchor.longitude,
-          label: `${anchor.siteName} (${anchor.siteId})`,
-          siteUid: anchor.uid
+          label: `${anchor.siteName} (${anchor.siteId})`
         };
       }
     }
     return {
       mode: "gps",
+      siteUid: null,
       lat: state.userPos.lat,
       lng: state.userPos.lng,
-      label: state.gpsActive ? "GPS Aktif" : "GPS Default",
-      siteUid: null
+      label: "GPS"
     };
+  }
+
+  function loadSitesCache() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(STORAGE_SITES_CACHE_KEY) || "null");
+      if (parsed && Array.isArray(parsed.data)) return parsed.data;
+    } catch (_) {}
+    return [];
+  }
+
+  function saveSitesCache(rows) {
+    try {
+      localStorage.setItem(
+        STORAGE_SITES_CACHE_KEY,
+        JSON.stringify({ savedAt: Date.now(), data: rows })
+      );
+    } catch (_) {}
+  }
+
+  async function loadSitesData() {
+    const endpoint = getSheetActionUrl();
+    const key = getAccessKey();
+    let rawRows = [];
+
+    if (endpoint && key) {
+      try {
+        const res = await fetch(endpoint, {
+          method: "POST",
+          mode: "cors",
+          redirect: "follow",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({ key, action: "sites" }),
+          cache: "no-store"
+        });
+        const text = await res.text();
+        if (res.ok) {
+          let json = null;
+          try {
+            json = JSON.parse(text);
+          } catch {
+            console.warn("Respons Apps Script bukan JSON:", text.slice(0, 200));
+          }
+          if (json && json.ok === true && Array.isArray(json.data)) {
+            rawRows = json.data;
+            state.syncSource = "sheet";
+            state.lastSync = json.updatedAt || new Date().toISOString();
+            saveSitesCache(rawRows);
+          } else if (json && json.error) {
+            console.warn("Apps Script error:", json.error);
+          }
+        } else {
+          console.warn(`HTTP ${res.status} saat memuat sites:`, text.slice(0, 200));
+        }
+      } catch (err) {
+        console.warn("Gagal memuat data site dari Apps Script:", err);
+      }
+    }
+
+    if (!rawRows.length) {
+      const cached = loadSitesCache();
+      if (cached.length) {
+        rawRows = cached;
+        state.syncSource = "cache";
+      } else if (Array.isArray(window.SITE_DATABASE_FALLBACK) && window.SITE_DATABASE_FALLBACK.length) {
+        rawRows = window.SITE_DATABASE_FALLBACK;
+        state.syncSource = "fallback";
+      }
+    }
+
+    state.sites = rawRows
+      .map((row, idx) => applyPatrolOverrideToSite(mapSheetRowToSite(row, idx)))
+      .filter((s) => s.latitude !== null && s.longitude !== null);
+
+    if (!state.sites.length && el.dbSummaryText) {
+      el.dbSummaryText.textContent = !key
+        ? "APP_KEY belum diatur (?key=... atau localStorage iforte_access_key_v1)."
+        : "Data siteapk kosong atau gagal dimuat.";
+    }
   }
 
   function syncAnchorMarker() {
     if (!map) return;
     const origin = getActiveOrigin();
-
     if (origin.mode !== "site") {
       if (anchorMarker) {
         map.removeLayer(anchorMarker);
@@ -463,6 +573,7 @@
     state.selectedArea = "Semua";
     state.radiusPanelOpen = false;
     state.editingPatrolInline = false;
+    state.editingFieldKey = null;
     updateStatusClock();
     setInterval(updateStatusClock, 30000);
     initMap();
@@ -617,9 +728,9 @@
             <span>PRT: ${escapeHtml(site.protelindoSiteId)}</span>
           </div>
           <div class="db-row-actions">
-            <button type="button" class="mini-btn-detail" data-db-detail="${site.uid}">Detail</button>
-            <button type="button" class="mini-btn-route" data-db-map="${site.uid}">Lihat di Peta</button>
-            <button type="button" class="mini-btn-route" data-db-origin="${site.uid}">Jadikan Acuan</button>
+            <button type="button" class="mini-btn-detail" data-db-detail="${escapeHtml(site.uid)}">Detail</button>
+            <button type="button" class="mini-btn-route" data-db-map="${escapeHtml(site.uid)}">Lihat di Peta</button>
+            <button type="button" class="mini-btn-route" data-db-origin="${escapeHtml(site.uid)}">Jadikan Acuan</button>
           </div>
         </article>
       `
@@ -857,6 +968,7 @@
           { id: "TSEL", label: "TSEL", color: "#E11D48" },
           { id: "XL", label: "XL", color: "#10B981" },
           { id: "IOH", label: "IOH", color: "#F59E0B" },
+          { id: "SURGE", label: "SURGE", color: "#06B6D4" },
           { id: "Naked Tower", label: "Naked Tower", color: "#6366F1" }
         ];
 
@@ -951,6 +1063,8 @@
         return { badgeClass: "badge-xl", pinClass: "pin-xl", short: "X" };
       case "IOH":
         return { badgeClass: "badge-ioh", pinClass: "pin-ioh", short: "I" };
+      case "SURGE":
+        return { badgeClass: "badge-surge", pinClass: "pin-surge", short: "S" };
       default:
         return { badgeClass: "badge-naked", pinClass: "pin-naked", short: "N" };
     }
@@ -1037,10 +1151,10 @@
               <span>${escapeHtml(site.area)}</span>
             </div>
             <div class="db-row-actions">
-              <button type="button" class="mini-btn-detail" data-radius-detail="${site.uid}">Detail</button>
-              <button type="button" class="mini-btn-route" data-radius-focus="${site.uid}">Fokus Peta</button>
-              <button type="button" class="mini-btn-route" data-radius-origin="${site.uid}">Acuan</button>
-              <a href="${getGoogleMapsWebFallbackUrl(site.latitude, site.longitude)}" data-radius-route="${site.uid}" class="mini-btn-route">Rute</a>
+              <button type="button" class="mini-btn-detail" data-radius-detail="${escapeHtml(site.uid)}">Detail</button>
+              <button type="button" class="mini-btn-route" data-radius-focus="${escapeHtml(site.uid)}">Fokus Peta</button>
+              <button type="button" class="mini-btn-route" data-radius-origin="${escapeHtml(site.uid)}">Acuan</button>
+              <a href="${getGoogleMapsWebFallbackUrl(site.latitude, site.longitude)}" data-radius-route="${escapeHtml(site.uid)}" class="mini-btn-route">Rute</a>
             </div>
           </article>
         `;
@@ -1094,7 +1208,7 @@
         const distText = Number.isFinite(site.distanceKm) ? ` • ${formatDistance(site.distanceKm)}` : "";
 
         return `
-          <button type="button" class="search-suggestion-item ${activeClass}" data-suggest-uid="${site.uid}" role="option">
+          <button type="button" class="search-suggestion-item ${activeClass}" data-suggest-uid="${escapeHtml(site.uid)}" role="option">
             <div class="search-suggestion-title">
               <span>${escapeHtml(site.siteName)}</span>
               ${dupBadge}
@@ -1198,15 +1312,15 @@
       { label: "Protelindo Site ID", val: site.protelindoSiteId },
       { label: "Site ID", val: site.siteId },
       { label: "Site Name", val: site.siteName, full: true },
-      { label: "Name Tenant", val: site.nameTenant, full: true },
+      { label: "Name Tenant", val: site.nameTenant, full: true, editableKey: "nameTenant" },
       { label: "Latitude", val: site.latitude.toFixed(6) },
       { label: "Longitude", val: site.longitude.toFixed(6) },
-      { label: "Tenant", val: site.tenantRaw },
-      { label: "Plan PM", val: site.planPm },
+      { label: "Tenant", val: site.tenantRaw, editableKey: "tenant" },
+      { label: "Plan PM", val: site.planPm, editableKey: "planPm" },
       { label: "Kode Padlock", val: site.kodePadlock },
       { label: "Type Tower", val: site.typeTower, full: true },
       { label: "PIC Area", val: site.picArea },
-      { label: "Tim Patrol", val: site.timPatrol, editable: true },
+      { label: "Tim Patrol", val: site.timPatrol, editableKey: "timPatrol" },
       { label: "Total Height", val: site.totalHeight },
       { label: "Status Perkuatan", val: site.statusPerkuatan },
       { label: "Site Type", val: site.siteType }
@@ -1215,19 +1329,21 @@
     if (el.detailTechGrid) {
       el.detailTechGrid.innerHTML = techFields
         .map((f) => {
-          const isPatrolEdit = f.editable && state.editingPatrolInline;
-          const bodyHtml = isPatrolEdit
+          const activeEditKey = state.editingFieldKey || (state.editingPatrolInline ? "timPatrol" : null);
+          const isEditingThis = Boolean(f.editableKey && activeEditKey === f.editableKey);
+          const bodyHtml = isEditingThis
             ? `
               <div class="patrol-inline-box">
                 <input
                   type="text"
                   id="inlinePatrolInput"
                   class="patrol-inline-input"
-                  value="${escapeHtml(site.timPatrol === "-" ? "" : site.timPatrol)}"
-                  placeholder="Nama tim patroli..."
+                  data-edit-key="${escapeHtml(f.editableKey)}"
+                  value="${escapeHtml(f.val === "-" ? "" : f.val)}"
+                  placeholder="Masukkan ${escapeHtml(f.label)}..."
                 />
                 <div class="patrol-inline-actions">
-                  <button type="button" class="patrol-save-btn" data-patrol-save="1">Simpan</button>
+                  <button type="button" class="patrol-save-btn" data-patrol-save="${escapeHtml(f.editableKey)}">Simpan</button>
                   <button type="button" class="patrol-cancel-btn" data-patrol-cancel="1">Batal</button>
                 </div>
               </div>
@@ -1239,8 +1355,8 @@
               <div class="tech-item-head">
                 <div class="tech-label">${escapeHtml(f.label)}</div>
                 ${
-                  f.editable && !state.editingPatrolInline
-                    ? `<button type="button" class="inline-edit-btn" data-edit-patrol="1">Edit</button>`
+                  f.editableKey && !isEditingThis
+                    ? `<button type="button" class="inline-edit-btn" data-edit-field="${escapeHtml(f.editableKey)}">Edit</button>`
                     : ""
                 }
               </div>
@@ -1252,8 +1368,20 @@
     }
 
     if (el.detailAccessList) {
+      const baUrl = site.baDismantleUrl || "";
+      const downloadAttr = baUrl ? `href="${escapeHtml(baUrl)}" target="_blank" rel="noopener noreferrer"` : `href="#" aria-disabled="true"`;
+      const downloadDisabledClass = baUrl ? "" : "disabled";
+
       el.detailAccessList.innerHTML = `
-        <div class="access-row"><span>Jam Akses Lokasi</span><strong>${escapeHtml(site.jamAkses)}</strong></div>
+        <div class="access-row access-row-ba">
+          <div class="access-row-main">
+            <span>Jam Akses Lokasi</span>
+            <div class="ba-action-group">
+              <button type="button" class="ba-action-btn ba-upload-btn" id="btnUploadBaDismantle">Upload BA Dismantle</button>
+              <a class="ba-action-btn ba-download-btn ${downloadDisabledClass}" id="btnDownloadBaDismantle" ${downloadAttr}>Download BA Dismantle</a>
+            </div>
+          </div>
+        </div>
         <div class="access-row"><span>Jenis Kunci / Gembok</span><strong>${escapeHtml(site.jenisKunci)}</strong></div>
         <div class="access-row"><span>PIC Lokal / Penjaga</span><strong>${escapeHtml(site.picLokal)}</strong></div>
         <div class="access-row"><span>No. Telepon</span><strong>${escapeHtml(site.noTelpPic || "-")}</strong></div>
@@ -1268,13 +1396,14 @@
     if (el.detailContactActions) {
       el.detailContactActions.innerHTML = site.noTelpPic
         ? `
-          <a href="tel:${escapeHtml(site.noTelpPic)}" class="btn-call">📞 Telepon Langsung</a>
-          <a href="https://wa.me/${waNumber}?text=${waText}" target="_blank" rel="noopener noreferrer" class="btn-wa">💬 Chat WhatsApp</a>
+          <a href="tel:${escapeHtml(site.noTelpPic)}" class="btn-call">Telepon Langsung</a>
+          <a href="https://wa.me/${waNumber}?text=${waText}" target="_blank" rel="noopener noreferrer" class="btn-wa">Chat WhatsApp</a>
         `
         : `<div class="empty-state-box" style="grid-column:1/-1; padding:10px;">Kontak PIC belum tersedia di sheet.</div>`;
     }
 
     renderPhotoGallery(site);
+    syncSitePhotosFromDrive(site);
     el.detailPage?.classList.remove("hidden");
     el.detailPage?.setAttribute("aria-hidden", "false");
     if (options.resetScroll !== false) {
@@ -1290,6 +1419,7 @@
 
   function closeDetailPage() {
     state.editingPatrolInline = false;
+    state.editingFieldKey = null;
     el.detailPage?.classList.add("hidden");
     el.detailPage?.setAttribute("aria-hidden", "true");
   }
@@ -1314,32 +1444,160 @@
     try {
       return JSON.parse(localStorage.getItem(STORAGE_DRIVE_KEY) || "null") || {
         folderName: "iForte_Site_Photos_Jabodetabek",
-        folderId: "",
-        clientId: ""
+        folderId: ""
       };
     } catch {
-      return { folderName: "iForte_Site_Photos_Jabodetabek", folderId: "", clientId: "" };
+      return { folderName: "iForte_Site_Photos_Jabodetabek", folderId: "" };
     }
   }
 
   function updateDriveStatusUI() {
     const hasWebhook = Boolean(getSheetActionUrl());
-    const isConnected = Boolean(state.googleAccessToken) || hasWebhook;
-    el.driveStatusDot?.classList.toggle("connected", isConnected);
+    el.driveStatusDot?.classList.toggle("connected", hasWebhook);
     if (el.driveTargetHint) {
       el.driveTargetHint.textContent = `Folder terdaftar: "${state.driveConfig.folderName}"${
-        state.googleAccessToken
-          ? " (OAuth Drive Terhubung)"
-          : hasWebhook
-            ? " (Upload via Apps Script Web App)"
-            : " (Lokal saja)"
+        hasWebhook ? " (Upload via Apps Script Web App)" : " (Lokal saja)"
       }`;
     }
     if (el.detailDrivePill) {
       el.detailDrivePill.innerHTML = `<span class="sync-dot"></span> ${
-        state.googleAccessToken ? "Drive Terhubung" : hasWebhook ? "Web App Drive Siap" : "Lokal"
+        hasWebhook ? "Web App Drive Siap" : "Lokal"
       }`;
     }
+  }
+
+  function inferCategoryFromPhoto(photo) {
+    const raw = `${photo.subFolderName || ""} ${photo.fileName || ""}`.toLowerCase();
+    if (raw.includes("panel_rectifier") || raw.includes("rectifier")) return "Foto Panel Rectifier";
+    if (raw.includes("panel_bts") || raw.includes("bts")) return "Foto Panel BTS";
+    if (raw.includes("pondasi")) return "Foto Pondasi";
+    if (raw.includes("padlock") || raw.includes("gerbang")) return "Padlock & Gerbang";
+    return photo.category || "Kondisi Tower";
+  }
+
+  async function syncSitePhotosFromDrive(site) {
+    const endpoint = getSheetActionUrl();
+    const key = getAccessKey();
+    if (!endpoint || !key || !site) return;
+
+    try {
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({
+          key,
+          action: "list_site_photos",
+          siteUid: site.uid,
+          siteId: site.siteId,
+          prtId: site.protelindoSiteId,
+          siteName: site.siteName
+        }),
+        cache: "no-store"
+      });
+      const rawText = await res.text();
+      if (!res.ok) return;
+      const json = JSON.parse(rawText);
+      if (!json || json.ok !== true || !Array.isArray(json.photos)) return;
+
+      if (state.selectedSiteUid !== site.uid) return;
+
+      const driveMap = new Map(json.photos.map((p) => [String(p.fileId), p]));
+      const prevLocal = [
+        ...(state.savedPhotos[site.uid] || []),
+        ...(state.savedPhotos[site.siteId] || [])
+      ];
+
+      // Hapus duplikat berdasarkan driveFileId dan buang entri Drive yang sudah tidak ada di Drive
+      const seenDriveIds = new Set();
+      const keptLocal = prevLocal.filter((p) => {
+        if (p.driveFileId) {
+          const id = String(p.driveFileId);
+          if (seenDriveIds.has(id) || !driveMap.has(id)) return false;
+          seenDriveIds.add(id);
+          return true;
+        }
+        // Entri lama yang ditandai uploaded/Drive tanpa driveFileId tidak bisa divalidasi lagi
+        return !p.uploaded;
+      });
+
+      const localById = new Map(
+        keptLocal.filter((p) => p.driveFileId).map((p) => [String(p.driveFileId), p])
+      );
+
+      const driveEntries = json.photos.map((p) => {
+        const existing = localById.get(String(p.fileId));
+        const category = existing?.category || inferCategoryFromPhoto(p);
+        const dateLabel = p.updatedAt
+          ? new Date(p.updatedAt).toLocaleDateString("id-ID", {
+              day: "2-digit",
+              month: "short",
+              year: "numeric"
+            })
+          : existing?.timestamp || "";
+
+        return {
+          url: p.thumbUrl || p.viewUrl || "",
+          thumbUrl: p.thumbUrl || "",
+          category,
+          uploaded: true,
+          driveStatus: `Drive (${p.subFolderName || state.driveConfig.folderName})`,
+          driveUrl: p.viewUrl || "",
+          driveFileId: p.fileId,
+          subFolderName: p.subFolderName || "",
+          timestamp: dateLabel
+        };
+      });
+
+      const unsyncedLocal = keptLocal.filter((p) => !p.driveFileId);
+      state.savedPhotos[site.uid] = [...unsyncedLocal, ...driveEntries];
+      delete state.savedPhotos[site.siteId];
+      persistSavedPhotos();
+      renderPhotoGallery(site);
+    } catch (err) {
+      console.warn("Gagal sinkron daftar foto Drive:", err);
+    }
+  }
+
+  async function deletePhotoEntry(site, photo) {
+    if (!site || !photo) return;
+    const endpoint = getSheetActionUrl();
+    const key = getAccessKey();
+
+    if (photo.driveFileId && endpoint && key) {
+      try {
+        showToast("Menghapus foto dari Google Drive...");
+        const res = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({
+            key,
+            action: "delete_site_photo",
+            fileId: photo.driveFileId
+          })
+        });
+        const text = await res.text();
+        const json = JSON.parse(text);
+        if (!res.ok || !json || json.ok !== true) {
+          throw new Error(json?.error || "Gagal hapus di Drive");
+        }
+      } catch (err) {
+        console.warn("Gagal hapus foto di Drive:", err);
+        showToast(`Gagal hapus di Drive: ${err.message || "Error"}`);
+        return;
+      }
+    }
+
+    const list = state.savedPhotos[site.uid] || state.savedPhotos[site.siteId] || [];
+    state.savedPhotos[site.uid] = list.filter((item) => {
+      if (photo.driveFileId && item.driveFileId) {
+        return item.driveFileId !== photo.driveFileId;
+      }
+      return item !== photo;
+    });
+    delete state.savedPhotos[site.siteId];
+    persistSavedPhotos();
+    renderPhotoGallery(site);
+    showToast("Foto dihapus");
   }
 
   function renderPhotoGallery(site) {
@@ -1364,12 +1622,15 @@
             <img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(p.category)}" loading="lazy" />
             <div class="photo-card-meta">
               <span class="photo-card-cat">${escapeHtml(p.category)}</span>
-              <span class="photo-card-drive">${p.uploaded ? "☁️" : "⚠️"} ${escapeHtml(p.driveStatus)} • ${escapeHtml(p.timestamp)}</span>
-              ${
-                p.driveUrl
-                  ? `<a href="${escapeHtml(p.driveUrl)}" target="_blank" rel="noopener noreferrer" class="photo-drive-link" onclick="event.stopPropagation()">Buka di Drive ↗</a>`
-                  : ""
-              }
+              <span class="photo-card-drive">${p.uploaded ? "Drive" : "Lokal"} • ${escapeHtml(p.driveStatus)} • ${escapeHtml(p.timestamp)}</span>
+              <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:4px;">
+                ${
+                  p.driveUrl
+                    ? `<a href="${escapeHtml(p.driveUrl)}" target="_blank" rel="noopener noreferrer" class="photo-drive-link" onclick="event.stopPropagation()">Buka di Drive</a>`
+                    : ""
+                }
+                <button type="button" class="photo-delete-btn" data-photo-del="${idx}" style="border:0;background:#fee2e2;color:#b91c1c;border-radius:6px;padding:2px 8px;font-size:11px;font-weight:700;cursor:pointer;">Hapus</button>
+              </div>
             </div>
           </div>
         `;
@@ -1377,6 +1638,12 @@
       .join("");
 
     el.photoGalleryGrid.querySelectorAll(".photo-card").forEach((card, idx) => {
+      const delBtn = card.querySelector("[data-photo-del]");
+      delBtn?.addEventListener("click", (e) => {
+        e.stopPropagation();
+        deletePhotoEntry(site, allPhotos[idx]);
+      });
+
       card.addEventListener("click", () => {
         const photo = allPhotos[idx];
         const previewSrc = photo.thumbUrl || photo.url || "";
@@ -1414,6 +1681,68 @@
     });
   }
 
+  function readFileAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = reject;
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function handleBaDismantleUpload(file) {
+    if (!file || !state.selectedSiteUid) return;
+    const site = state.sites.find((s) => s.uid === state.selectedSiteUid);
+    if (!site) return;
+
+    const endpoint = getSheetActionUrl();
+    const key = getAccessKey();
+    if (!endpoint || !key) {
+      showToast("APP_KEY atau Web App belum diatur");
+      return;
+    }
+
+    showToast("Mengunggah BA Dismantle ke Drive & sheet siteapk...");
+    try {
+      const dataUrl = await readFileAsDataUrl(file);
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({
+          key,
+          action: "upload_ba_dismantle",
+          siteUid: site.uid,
+          siteId: site.siteId,
+          prtId: site.protelindoSiteId,
+          siteName: site.siteName,
+          fileName: file.name,
+          mimeType: file.type || "application/octet-stream",
+          base64: dataUrl
+        })
+      });
+      const rawText = await res.text();
+      if (!res.ok) throw new Error(`HTTP ${res.status}: ${rawText.slice(0, 120)}`);
+      const json = JSON.parse(rawText);
+      if (!json || json.ok !== true) throw new Error(json?.error || "Upload BA Dismantle gagal");
+
+      const baUrl = json.downloadUrl || json.viewUrl || "";
+      const overrideKey = getPatrolOverrideKey(site);
+      const prevRaw = state.patrolOverrides[overrideKey] ?? state.patrolOverrides[site.uid];
+      const prevObj = typeof prevRaw === "string" ? { timPatrol: prevRaw } : { ...(prevRaw || {}) };
+      state.patrolOverrides[overrideKey] = { ...prevObj, baDismantleUrl: baUrl };
+      persistPatrolOverrides();
+
+      const idx = state.sites.findIndex((s) => s.uid === site.uid);
+      if (idx !== -1) state.sites[idx] = { ...state.sites[idx], baDismantleUrl: baUrl };
+
+      openDetailPage(site.uid, { preserveInlineState: true, resetScroll: false });
+      showToast("BA Dismantle tersimpan ke sheet siteapk");
+    } catch (err) {
+      console.warn("Gagal upload BA Dismantle:", err);
+      showToast(`Gagal upload BA Dismantle: ${err.message || "Error"}`);
+    }
+  }
+
   async function uploadPhotoViaAppsScript(site, category, dataUrl) {
     const endpoint = getSheetActionUrl();
     if (!endpoint) throw new Error("URL Apps Script kosong");
@@ -1422,6 +1751,7 @@
       method: "POST",
       headers: { "Content-Type": "text/plain;charset=utf-8" },
       body: JSON.stringify({
+        key: getAccessKey(),
         action: "upload_site_photo",
         siteUid: site.uid,
         siteId: site.siteId,
@@ -1451,24 +1781,6 @@
     return result;
   }
 
-  async function uploadFileToGoogleDrive(file, fileName) {
-    const metadata = { name: fileName, mimeType: file.type || "image/jpeg" };
-    if (state.driveConfig.folderId) metadata.parents = [state.driveConfig.folderId.trim()];
-    const form = new FormData();
-    form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
-    form.append("file", file);
-    const res = await fetch(
-      "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink",
-      {
-        method: "POST",
-        headers: { Authorization: `Bearer ${state.googleAccessToken}` },
-        body: form
-      }
-    );
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.json();
-  }
-
   async function handlePhotoUpload(file) {
     if (!file || !state.selectedSiteUid) return;
     const site = state.sites.find((s) => s.uid === state.selectedSiteUid);
@@ -1477,7 +1789,15 @@
     const category = el.photoCategorySelect?.value || "Kondisi Tower";
     showToast("Mengompres & mengunggah foto ke Google Drive...");
 
-    const dataUrl = await compressImageToDataUrl(file, 1280, 0.8);
+    let dataUrl = "";
+    try {
+      dataUrl = await compressImageToDataUrl(file, 1280, 0.8);
+    } catch (err) {
+      console.warn("Gagal kompres foto:", err);
+      showToast("Gagal memproses file foto");
+      return;
+    }
+
     let driveStatus = "Gagal Upload Drive (Lokal)";
     let driveUrl = "";
     let thumbUrl = "";
@@ -1494,26 +1814,13 @@
       subFolderName = result.subFolderName || "";
       uploaded = true;
     } catch (err) {
-      console.warn("Upload via Apps Script gagal, mencoba OAuth jika ada:", err);
-      if (state.googleAccessToken) {
-        try {
-          const oauthRes = await uploadFileToGoogleDrive(file, `${site.siteId}_${category}_${Date.now()}.jpg`);
-          driveStatus = "Drive (OAuth)";
-          driveUrl = oauthRes.webViewLink || "";
-          driveFileId = oauthRes.id || "";
-          uploaded = true;
-        } catch (oauthErr) {
-          console.warn("Upload OAuth juga gagal:", oauthErr);
-          driveStatus = `Gagal Drive (${err.message || "Error"})`;
-        }
-      } else {
-        driveStatus = `Gagal Drive (${err.message || "Cek Deploy/CORS"})`;
-      }
+      console.warn("Upload via Apps Script gagal:", err);
+      driveStatus = `Gagal Drive (${err.message || "Cek Deploy/CORS"})`;
     }
 
     if (!state.savedPhotos[site.uid]) state.savedPhotos[site.uid] = [];
     state.savedPhotos[site.uid].unshift({
-      url: uploaded ? (thumbUrl || dataUrl) : dataUrl,
+      url: uploaded ? thumbUrl || dataUrl : dataUrl,
       thumbUrl: thumbUrl || "",
       category,
       uploaded,
@@ -1785,9 +2092,30 @@
     el.copySiteIdBtn?.addEventListener("click", () => copyText(el.detailSiteId?.textContent || "", "Site ID"));
     el.copyProtelindoBtn?.addEventListener("click", () => copyText(el.detailProtelindoId?.textContent || "", "Protelindo Site ID"));
 
+    el.detailAccessList?.addEventListener("click", (e) => {
+      if (e.target.closest("#btnUploadBaDismantle")) {
+        el.baDismantleFileInput?.click();
+        return;
+      }
+      const dlBtn = e.target.closest("#btnDownloadBaDismantle");
+      if (dlBtn && dlBtn.classList.contains("disabled")) {
+        e.preventDefault();
+        showToast("BA Dismantle belum tersedia di sheet siteapk");
+      }
+    });
+
+    el.baDismantleFileInput?.addEventListener("change", (e) => {
+      const file = e.target.files?.[0];
+      if (file) handleBaDismantleUpload(file);
+      e.target.value = "";
+    });
+
     el.detailTechGrid?.addEventListener("click", (e) => {
-      if (e.target.closest("[data-edit-patrol]")) {
-        state.editingPatrolInline = true;
+      const editBtn = e.target.closest("[data-edit-field], [data-edit-patrol]");
+      if (editBtn) {
+        const fieldKey = editBtn.dataset.editField || "timPatrol";
+        state.editingFieldKey = fieldKey;
+        state.editingPatrolInline = fieldKey === "timPatrol";
         openDetailPage(state.selectedSiteUid, { preserveInlineState: true, resetScroll: false });
         setTimeout(() => {
           const inp = document.getElementById("inlinePatrolInput");
@@ -1799,24 +2127,29 @@
 
       if (e.target.closest("[data-patrol-cancel]")) {
         state.editingPatrolInline = false;
+        state.editingFieldKey = null;
         openDetailPage(state.selectedSiteUid, { preserveInlineState: true, resetScroll: false });
         return;
       }
 
-      if (e.target.closest("[data-patrol-save]")) {
+      const saveBtn = e.target.closest("[data-patrol-save]");
+      if (saveBtn) {
         const inp = document.getElementById("inlinePatrolInput");
-        commitPatrolInlineEdit(inp?.value ?? "");
+        const fieldKey = saveBtn.dataset.patrolSave || inp?.dataset.editKey || state.editingFieldKey || "timPatrol";
+        commitInlineFieldEdit(fieldKey, inp?.value ?? "");
       }
     });
 
     el.detailTechGrid?.addEventListener("keydown", (e) => {
       if (e.target.id !== "inlinePatrolInput") return;
+      const fieldKey = e.target.dataset.editKey || state.editingFieldKey || "timPatrol";
       if (e.key === "Enter") {
         e.preventDefault();
-        commitPatrolInlineEdit(e.target.value);
+        commitInlineFieldEdit(fieldKey, e.target.value);
       } else if (e.key === "Escape") {
         e.preventDefault();
         state.editingPatrolInline = false;
+        state.editingFieldKey = null;
         openDetailPage(state.selectedSiteUid, { preserveInlineState: true, resetScroll: false });
       }
     });
@@ -1831,7 +2164,6 @@
     el.btnDriveSettings?.addEventListener("click", () => {
       if (el.driveFolderNameInput) el.driveFolderNameInput.value = state.driveConfig.folderName || "";
       if (el.driveFolderIdInput) el.driveFolderIdInput.value = state.driveConfig.folderId || "";
-      if (el.driveClientIdInput) el.driveClientIdInput.value = state.driveConfig.clientId || "";
       el.driveModal?.classList.remove("hidden");
     });
 
@@ -1839,43 +2171,12 @@
     el.btnSaveDriveConfig?.addEventListener("click", () => {
       state.driveConfig = {
         folderName: el.driveFolderNameInput?.value.trim() || "iForte_Site_Photos_Jabodetabek",
-        folderId: el.driveFolderIdInput?.value.trim() || "",
-        clientId: el.driveClientIdInput?.value.trim() || ""
+        folderId: el.driveFolderIdInput?.value.trim() || ""
       };
       localStorage.setItem(STORAGE_DRIVE_KEY, JSON.stringify(state.driveConfig));
       updateDriveStatusUI();
       el.driveModal?.classList.add("hidden");
       showToast("Pengaturan Google Drive disimpan");
-    });
-
-    el.btnConnectGoogleAuth?.addEventListener("click", () => {
-      const folderName = el.driveFolderNameInput?.value.trim() || "iForte_Site_Photos_Jabodetabek";
-      const folderId = el.driveFolderIdInput?.value.trim() || "";
-      const clientId = el.driveClientIdInput?.value.trim() || "";
-
-      state.driveConfig = { folderName, folderId, clientId };
-      localStorage.setItem(STORAGE_DRIVE_KEY, JSON.stringify(state.driveConfig));
-
-      if (!clientId) return showToast("Masukkan Google OAuth Client ID terlebih dahulu");
-      if (!window.google?.accounts?.oauth2) return showToast("Google Identity Services belum termuat");
-
-      const tokenClient = window.google.accounts.oauth2.initTokenClient({
-        client_id: clientId,
-        scope: "https://www.googleapis.com/auth/drive.file",
-        callback: (resp) => {
-          if (resp.error) {
-            showToast(`Gagal hubungkan Drive: ${resp.error}`);
-            return;
-          }
-          if (resp.access_token) {
-            state.googleAccessToken = resp.access_token;
-            updateDriveStatusUI();
-            el.driveModal?.classList.add("hidden");
-            showToast("Berhasil terhubung ke Google Drive!");
-          }
-        }
-      });
-      tokenClient.requestAccessToken();
     });
 
     el.btnCloseLightbox?.addEventListener("click", () => el.photoLightbox?.classList.add("hidden"));
