@@ -2,11 +2,12 @@
 var scriptSet = PropertiesService.getScriptProperties();
 
 // HUBUNGKAN DENGAN TELEGRAM, GOOGLE SHEET, DAN GEMINI AI
-var token = '9181866389:AAG55Zm5c2GQlelpWm9lmk8gCdszSfqGffQ'; // Token Bot Telegram
-var geminiApiKey = "AQ.Ab8RN6LU8a-q9_vWzlciNEoIEigmBA9-llGKfpBwARiZ2YlgOA"; // API Key Gemini
+// Rahasia TIDAK ditulis di kode. Isi di Project Settings > Script Properties.
+var token = scriptSet.getProperty("TELEGRAM_TOKEN");
+var geminiApiKey = scriptSet.getProperty("GEMINI_API_KEY");
 var sheetID = "1myI-dKxsvkBCMjpPR6hsSdFKhaWkACOcmIasCuyd2ko"; // ID Google Sheet
 var sheetName = "siteapk"; // Nama Tab Sheet
-var webAppURL = "https://script.google.com/macros/s/AKfycbyrDeSRz_k4YzUS2-zG2NCTe2EYqwFaxV27JHHHia15g_c2rwU4tyoRdSFyIORmnuvObA/exec"; // Web App URL setelah Deploy
+var webAppURL = "https://script.google.com/macros/s/AKfycbyZ_2ZClNMmCBj7A19xK9V9dM0ZMqI7C6Vtz_xJZSzNx9PuIVXefockKrFbR8CJNVWSjw/exec"; // Web App URL setelah Deploy
 
 // KONFIGURASI FOLDER FOTO GOOGLE DRIVE
 const DEFAULT_PHOTO_FOLDER_NAME = "iForte_Site_Photos_Jabodetabek";
@@ -40,7 +41,7 @@ var defaultRiwayat = 5;
 function tulis(dataInput) {
   var sheet = SpreadsheetApp.openById(sheetID).getSheetByName(sheetName);
   var lRow = sheet.getLastRow();
-  sheet.appendRow(dataInput);
+  sheet.appendRow(dataInput.map(amankanSel));
   Logger.log("Data ditulis pada baris: " + (lRow + 1));
 }
 
@@ -59,13 +60,15 @@ function testDriveFolder() {
   var folderId = extractDriveFolderId(DEFAULT_PHOTO_FOLDER_ID);
   var rootFolder = DriveApp.getFolderById(folderId);
   var subFolder = getOrCreateSubFolder(rootFolder, "TEST_DIAGNOSIS_SITE");
+  var categoryFolder = getOrCreateSubFolder(subFolder, "Foto_Panel_Rectifier");
   var blob = Utilities.newBlob("test upload drive", "text/plain", "test_drive_check.txt");
-  var file = subFolder.createFile(blob);
+  var file = categoryFolder.createFile(blob);
 
-  Logger.log("Root Folder : " + rootFolder.getName() + " (" + rootFolder.getId() + ")");
-  Logger.log("Sub Folder  : " + subFolder.getName() + " (" + subFolder.getId() + ")");
-  Logger.log("File ID     : " + file.getId());
-  Logger.log("View URL    : " + file.getUrl());
+  Logger.log("Root Folder     : " + rootFolder.getName() + " (" + rootFolder.getId() + ")");
+  Logger.log("Sub Folder      : " + subFolder.getName() + " (" + subFolder.getId() + ")");
+  Logger.log("Category Folder : " + categoryFolder.getName() + " (" + categoryFolder.getId() + ")");
+  Logger.log("File ID         : " + file.getId());
+  Logger.log("View URL        : " + file.getUrl());
 }
 
 function breakData(update) {
@@ -577,6 +580,80 @@ function resolveTargetDriveFolder(folderId, folderName) {
   return DriveApp.createFolder(targetName);
 }
 
+function collectFilesRecursively(folder, subFolderPath, output) {
+  var files = folder.getFiles();
+  while (files.hasNext()) {
+    var f = files.next();
+    if (f.isTrashed()) continue;
+    var mime = f.getMimeType() || "";
+    if (mime.indexOf("image/") !== 0) continue;
+
+    var fileId = f.getId();
+    output.push({
+      fileId: fileId,
+      fileName: f.getName(),
+      mimeType: mime,
+      subFolderName: subFolderPath,
+      viewUrl: "https://drive.google.com/file/d/" + fileId + "/view?usp=drivesdk",
+      thumbUrl: "https://drive.google.com/thumbnail?id=" + fileId + "&sz=w800",
+      updatedAt: f.getLastUpdated() ? f.getLastUpdated().toISOString() : ""
+    });
+  }
+
+  var folders = folder.getFolders();
+  while (folders.hasNext()) {
+    var child = folders.next();
+    if (child.isTrashed()) continue;
+    var nextPath = subFolderPath ? (subFolderPath + "/" + child.getName()) : child.getName();
+    collectFilesRecursively(child, nextPath, output);
+  }
+}
+
+function handleListSitePhotos(payload) {
+  try {
+    var rootFolder = resolveTargetDriveFolder(DEFAULT_PHOTO_FOLDER_ID, DEFAULT_PHOTO_FOLDER_NAME);
+    var safeSiteId = sanitizeFilePart(payload.siteId || payload.siteUid || "SITE");
+    var safeSiteName = sanitizeFilePart(payload.siteName || "Site").slice(0, 40);
+    var subFolderName = safeSiteId + "_" + safeSiteName;
+
+    var iter = rootFolder.getFoldersByName(subFolderName);
+    if (!iter.hasNext()) {
+      return jsonResponse({ ok: true, photos: [] });
+    }
+
+    var siteFolder = iter.next();
+    var photos = [];
+    collectFilesRecursively(siteFolder, siteFolder.getName(), photos);
+
+    photos.sort(function(a, b) {
+      return String(b.updatedAt).localeCompare(String(a.updatedAt));
+    });
+
+    return jsonResponse({ ok: true, photos: photos });
+  } catch (err) {
+    Logger.log("Error handleListSitePhotos: " + err.toString());
+    return jsonResponse({ ok: false, error: err.toString() });
+  }
+}
+
+function handleDeleteSitePhoto(payload) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    var fileId = String(payload.fileId || "").trim();
+    if (!fileId) {
+      return jsonResponse({ ok: false, error: "fileId kosong" });
+    }
+    var file = DriveApp.getFileById(fileId);
+    file.setTrashed(true);
+    return jsonResponse({ ok: true, fileId: fileId, trashed: true });
+  } catch (err) {
+    return jsonResponse({ ok: false, error: err.toString() });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function handleUploadSitePhoto(payload) {
   var lock = LockService.getScriptLock();
   lock.waitLock(15000);
@@ -601,14 +678,22 @@ function handleUploadSitePhoto(payload) {
       ? sanitizeFilePart(payload.fileName)
       : safeSiteId + "_" + safeSiteName + "_" + safeCategory + "_" + stamp + "." + ext;
 
+    if (!/^image\/(jpeg|png|webp)$/.test(mimeType)) {
+      return jsonResponse({ ok: false, error: "Hanya file foto yang diterima" });
+    }
+
     var bytes = Utilities.base64Decode(cleanBase64);
     var blob = Utilities.newBlob(bytes, mimeType, fileName);
 
-    var rootFolder = resolveTargetDriveFolder(payload.folderId, payload.folderName);
+    // Folder tujuan ditentukan server, bukan kiriman dari browser
+    var rootFolder = resolveTargetDriveFolder(DEFAULT_PHOTO_FOLDER_ID, DEFAULT_PHOTO_FOLDER_NAME);
     var subFolderName = safeSiteId + "_" + safeSiteName;
     var siteFolder = getOrCreateSubFolder(rootFolder, subFolderName);
 
-    var file = siteFolder.createFile(blob);
+    // Subfolder per kategori (filter) di dalam folder site
+    var categoryFolder = getOrCreateSubFolder(siteFolder, safeCategory);
+
+    var file = categoryFolder.createFile(blob);
     file.setDescription(
       "Site: " + (payload.siteName || "-") +
       " | Site ID: " + (payload.siteId || "-") +
@@ -630,7 +715,7 @@ function handleUploadSitePhoto(payload) {
       fileName: file.getName(),
       folderId: rootFolder.getId(),
       folderName: rootFolder.getName(),
-      subFolderName: siteFolder.getName(),
+      subFolderName: siteFolder.getName() + "/" + categoryFolder.getName(),
       viewUrl: viewUrl,
       thumbUrl: thumbUrl
     });
@@ -709,11 +794,18 @@ function updateSiteContactInSheet(payload) {
     var prtIdCol = headers.indexOf("protelindo_site_id");
     if (prtIdCol === -1) prtIdCol = headers.indexOf("prt_id");
     var siteNameCol = headers.indexOf("site_name");
+    var namaTenantCol = headers.indexOf("nama_tenant");
+    if (namaTenantCol === -1) namaTenantCol = headers.indexOf("name_tenant");
+    var tenantCol = headers.indexOf("tenant");
+    var planPmCol = headers.indexOf("plan_pm");
     var patrolCol = headers.indexOf("tim_patrol");
 
     if (siteIdCol === -1) siteIdCol = 5;
     if (prtIdCol === -1) prtIdCol = 4;
     if (siteNameCol === -1) siteNameCol = 6;
+    if (namaTenantCol === -1) namaTenantCol = 7;
+    if (tenantCol === -1) tenantCol = 10;
+    if (planPmCol === -1) planPmCol = 11;
     if (patrolCol === -1) patrolCol = 15;
 
     var targetSiteId = String(payload.site_id || "").trim();
@@ -740,35 +832,73 @@ function updateSiteContactInSheet(payload) {
       return { ok: false, error: "Baris site tidak ditemukan di sheet " + sheetName };
     }
 
-    if (payload.timPatrol !== undefined) {
-      sheet.getRange(targetRow, patrolCol + 1).setValue(String(payload.timPatrol).trim());
+    var updatedFields = {};
+
+    var namaTenantVal = payload.nama_tenant !== undefined ? payload.nama_tenant : payload.nameTenant;
+    if (namaTenantVal !== undefined) {
+      var cleanNamaTenant = amankanSel(String(namaTenantVal).trim());
+      sheet.getRange(targetRow, namaTenantCol + 1).setValue(cleanNamaTenant);
+      updatedFields.nama_tenant = cleanNamaTenant;
     }
 
-    return {
-      ok: true,
-      row: targetRow,
-      col: patrolCol + 1,
-      site_id: targetSiteId,
-      tim_patrol: String(payload.timPatrol || "").trim()
-    };
+    if (payload.tenant !== undefined) {
+      var cleanTenant = amankanSel(String(payload.tenant).trim());
+      sheet.getRange(targetRow, tenantCol + 1).setValue(cleanTenant);
+      updatedFields.tenant = cleanTenant;
+    }
+
+    var planPmVal = payload.plan_pm !== undefined ? payload.plan_pm : payload.planPm;
+    if (planPmVal !== undefined) {
+      var cleanPlanPm = amankanSel(String(planPmVal).trim());
+      sheet.getRange(targetRow, planPmCol + 1).setValue(cleanPlanPm);
+      updatedFields.plan_pm = cleanPlanPm;
+    }
+
+    if (payload.timPatrol !== undefined) {
+      var cleanPatrol = amankanSel(String(payload.timPatrol).trim());
+      sheet.getRange(targetRow, patrolCol + 1).setValue(cleanPatrol);
+      updatedFields.tim_patrol = cleanPatrol;
+    }
+
+    return Object.assign(
+      {
+        ok: true,
+        row: targetRow,
+        site_id: targetSiteId
+      },
+      updatedFields
+    );
   } finally {
     lock.releaseLock();
   }
 }
 
+// ==========================================
+// KEAMANAN
+// ==========================================
+
+// Kunci akses aplikasi web (minimal 12 karakter)
+function kunciValid(kunci) {
+  var benar = scriptSet.getProperty("APP_KEY");
+  return !!benar && benar.length >= 12 && String(kunci || "") === benar;
+}
+
+// Hanya ID Telegram yang terdaftar di ALLOWED_USER_IDS (pisahkan dengan koma)
+function userDiizinkan(userId) {
+  var daftar = String(scriptSet.getProperty("ALLOWED_USER_IDS") || "")
+    .split(",").map(function(x) { return x.trim(); });
+  return daftar.indexOf(String(userId)) !== -1;
+}
+
+// Cegah teks dari luar dijalankan sebagai rumus di Google Sheet
+function amankanSel(nilai) {
+  if (typeof nilai !== "string") return nilai;
+  if (/^[=+\-@]/.test(nilai) && !/^[+-]?\d+([.,]\d+)?$/.test(nilai)) return "'" + nilai;
+  return nilai;
+}
+
 function doGet(e) {
-  var action = e && e.parameter ? String(e.parameter.action || "").trim() : "";
-
-  if (action === "sites") {
-    var sites = ambilSemuaSiteJson();
-    return jsonResponse({
-      ok: true,
-      updatedAt: new Date().toISOString(),
-      total: sites.length,
-      data: sites
-    });
-  }
-
+  // Data site tidak lagi bisa diambil lewat GET
   return HtmlService.createHtmlOutput("Hey there! Datasite IFORTE Bot is active.");
 }
 
@@ -779,22 +909,43 @@ function doPost(e) {
     }
 
     var body = JSON.parse(e.postData.contents);
+    var rahasia = scriptSet.getProperty("WEBHOOK_SECRET");
+    var dariTelegram = !!rahasia && !!e.parameter && e.parameter.tg === rahasia;
 
-    // 0. Endpoint upload foto site ke Google Drive
-    if (body && body.action === "upload_site_photo") {
-      return handleUploadSitePhoto(body);
-    }
-
-    // 1. Endpoint dari Web App (update Tim Patrol / kontak site)
-    if (body && body.action === "update_site_contact") {
-      var resUpdate = updateSiteContactInSheet(body);
-      return jsonResponse(resUpdate);
+    // 1. Endpoint Web App: semuanya wajib pakai kunci akses
+    if (!dariTelegram) {
+      if (!kunciValid(body && body.key)) {
+        return jsonResponse({ ok: false, error: "unauthorized" });
+      }
+      if (body.action === "sites") {
+        var sites = ambilSemuaSiteJson();
+        return jsonResponse({ ok: true, updatedAt: new Date().toISOString(), total: sites.length, data: sites });
+      }
+      if (body.action === "upload_site_photo") {
+        return handleUploadSitePhoto(body);
+      }
+      if (body.action === "list_site_photos") {
+        return handleListSitePhotos(body);
+      }
+      if (body.action === "delete_site_photo") {
+        return handleDeleteSitePhoto(body);
+      }
+      if (body.action === "update_site_contact") {
+        return jsonResponse(updateSiteContactInSheet(body));
+      }
+      return jsonResponse({ ok: false, error: "Aksi tidak dikenal" });
     }
 
     // 2. Webhook Telegram Bot
     if (body && body.message) {
       var update = body;
       var bot = new Bot(token, update);
+      var pengirim = update.message.from && update.message.from.id;
+
+      if (!userDiizinkan(pengirim)) {
+        bot.replyToSender("⛔ Akses ditolak. ID Telegram Anda: <code>" + escapeHtml(pengirim) + "</code>");
+        return jsonResponse({ ok: true });
+      }
 
       if (update.message.location) {
         var lat = update.message.location.latitude;
@@ -906,11 +1057,13 @@ function doPost(e) {
 }
 
 function setWebhook() {
+  var rahasia = scriptSet.getProperty("WEBHOOK_SECRET");
+  if (!token || !rahasia) throw new Error("Isi TELEGRAM_TOKEN dan WEBHOOK_SECRET dulu");
   var bot = new Bot(token, {});
   var result = bot.request('setWebhook', {
-    url: webAppURL
+    url: webAppURL + "?tg=" + encodeURIComponent(rahasia),
+    drop_pending_updates: true
   });
-  Logger.log(ScriptApp.getService().getUrl());
   Logger.log(result);
 }
 
